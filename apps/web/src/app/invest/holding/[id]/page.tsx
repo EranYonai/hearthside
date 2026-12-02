@@ -19,7 +19,8 @@ import { getHolding, holdingBuys, listHoldings, mayManage } from '@/server/inves
 import { keepQuotesFresh, keyStats, priceHistory } from '@/server/prices'
 import { AuthError } from '@/server/repo'
 import { requireSession } from '@/server/session'
-import { FundFactsForm } from '../../client'
+import { dayOf } from '@/server/trends'
+import { FundFactsForm, SellForm } from '../../client'
 
 export const metadata: Metadata = { title: 'Holding · Hearthside' }
 export const dynamic = 'force-dynamic'
@@ -184,7 +185,9 @@ export default async function HoldingPage({
                 <div className="grid gap-0.5">
                   <span className="text-body-strong">{dayText(b.on)}</span>
                   <span className="text-caption text-ink-muted">
-                    {formatUnits(b.units)} at {priceText(b.paid, h.currency)}
+                    {formatUnits(b.units)}
+                    {b.units !== b.boughtUnits && ` of ${formatUnits(b.boughtUnits)} left`} at{' '}
+                    {priceText(b.paid, h.currency)}
                   </span>
                 </div>
                 <div className="grid justify-items-end gap-0.5 text-right">
@@ -229,6 +232,53 @@ export default async function HoldingPage({
           <p className="text-caption text-ink-muted">
             Each buy’s gain is today’s price against what you paid, before fees and dividends.
           </p>
+        </Card>
+      )}
+
+      {lots && lots.sales.length > 0 && (
+        <Card aria-labelledby="sales-title">
+          <h2 id="sales-title" className="font-display text-heading">
+            Sales
+          </h2>
+          <ul className="grid divide-y divide-line" data-testid="sales">
+            {lots.sales.map((x) => (
+              <li key={x.id} className="flex items-start justify-between gap-3 py-2">
+                <div className="grid gap-0.5">
+                  <span className="text-body-strong">{dayText(x.on)}</span>
+                  <span className="text-caption text-ink-muted">
+                    {x.price === null
+                      ? `${formatUnits(x.units)} moved out`
+                      : `${formatUnits(x.units)} sold at ${priceText(x.price, h.currency)}`}
+                  </span>
+                </div>
+                {x.amountMinor > 0 && <Amount minor={x.amountMinor} currency={h.currency} whole />}
+              </li>
+            ))}
+          </ul>
+          <p className="text-caption text-ink-muted">
+            The oldest units are sold first, so the buys above show what is left of each.
+          </p>
+        </Card>
+      )}
+
+      {manage && security && (
+        <Card aria-labelledby="sell-title">
+          <details>
+            <summary id="sell-title" className="cursor-pointer text-body-strong text-brand-ink">
+              Sell or move out
+            </summary>
+            <div className="pt-3">
+              <SellForm
+                accountId={account.id}
+                holdingId={h.id}
+                units={h.units}
+                currency={h.currency}
+                price={h.price}
+                today={dayOf(new Date())}
+                closedHref={`/invest/${account.id}`}
+              />
+            </div>
+          </details>
         </Card>
       )}
 

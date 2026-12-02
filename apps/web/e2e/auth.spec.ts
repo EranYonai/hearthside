@@ -639,7 +639,10 @@ test('investment accounts and hand-entered holdings add up on the Invest tab', a
     .click()
   await owner.getByTestId('investment-accounts').getByRole('link').first().click()
   await owner.getByTestId('holdings').getByText('Test World Index').click()
-  await owner.getByRole('link', { name: 'Price history and fund facts' }).first().click()
+  await owner
+    .getByRole('link', { name: 'Buys, sales, price history and fund facts' })
+    .first()
+    .click()
   await expect(owner.getByRole('heading', { name: 'Test World Index' })).toBeVisible()
   await expect(owner.getByTestId('portfolio-share')).toContainText('%')
   await owner.getByText('Edit fund facts').click()
@@ -651,6 +654,18 @@ test('investment accounts and hand-entered holdings add up on the Invest tab', a
   await expect(
     owner.getByTestId('fund-documents').getByRole('link', { name: 'Prospectus' }),
   ).toHaveAttribute('href', 'https://example.com/prospectus.pdf')
+
+  // Selling some units keeps the sale, takes them from the oldest buy, and adds the money to cash.
+  await owner.getByText('Sell or move out').click()
+  const sell = owner.getByTestId('sell-form')
+  await sell.getByLabel('Units').fill('4')
+  await sell.getByLabel('Price per unit in USD').fill('110')
+  await sell.getByRole('button', { name: 'Record sale' }).click()
+  await expect(owner.getByTestId('sales')).toContainText('4 sold at')
+  await expect(owner.getByTestId('sales')).toContainText('$440')
+  await expect(owner.getByTestId('buys')).toContainText('6 of 10 left')
+  await owner.getByTestId('back').click()
+  await expect(owner.getByTestId('holdings')).toContainText('Cash (USD)')
 
   // The check-up gives gentle observations and keeps the household's plan.
   await owner.goto('/invest/checkup')

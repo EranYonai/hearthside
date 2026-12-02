@@ -81,6 +81,72 @@ export function addDecimals(a: string, b: string): string {
   return parseDecimal(`${padded.slice(0, -scale)}.${padded.slice(-scale)}`)!
 }
 
+/** a − b for two non-negative decimal strings, exactly; null when b is larger. */
+export function subtractDecimals(a: string, b: string): string | null {
+  const x = toScaled(a)
+  const y = toScaled(b)
+  const scale = Math.max(x.scale, y.scale)
+  const diff = x.n * 10n ** BigInt(scale - x.scale) - y.n * 10n ** BigInt(scale - y.scale)
+  if (diff < 0n) return null
+  if (scale === 0) return diff.toString()
+  const padded = diff.toString().padStart(scale + 1, '0')
+  return parseDecimal(`${padded.slice(0, -scale)}.${padded.slice(-scale)}`)!
+}
+
+/** Minor units as a decimal string, e.g. 123456 is "1234.56". */
+export function minorToDecimal(minor: Minor): string {
+  const sign = minor < 0 ? '-' : ''
+  const abs = Math.abs(Math.round(minor))
+  const s = String(abs).padStart(3, '0')
+  return sign + parseDecimal(`${s.slice(0, -2)}.${s.slice(-2)}`)!
+}
+
+/** Units bought together, with what was paid for them when known. */
+export interface Lot {
+  units: string
+  costMinor: number | null
+}
+
+/**
+ * Take `sold` units out of `lots`, oldest first (first in, first out). Returns what is left of
+ * each lot (cost scaled down for a lot partly sold), the cost of the units taken (null when any
+ * of them had no known cost), and the units that no lot covered.
+ */
+export function takeOldestFirst<L extends Lot>(
+  lots: readonly L[],
+  sold: string,
+): { left: L[]; costMinor: number | null; uncovered: string } {
+  let need = sold
+  let cost: number | null = 0
+  const left: L[] = []
+  for (const lot of lots) {
+    if (need === '0') {
+      left.push(lot)
+      continue
+    }
+    const rest = subtractDecimals(lot.units, need)
+    if (rest === null) {
+      // The whole lot goes.
+      need = subtractDecimals(need, lot.units)!
+      cost = cost === null || lot.costMinor === null ? null : cost + lot.costMinor
+      continue
+    }
+    const keptCost =
+      lot.costMinor === null
+        ? null
+        : rest === '0'
+          ? 0
+          : Math.round((lot.costMinor * Number(rest)) / Number(lot.units))
+    cost =
+      cost === null || lot.costMinor === null || keptCost === null
+        ? null
+        : cost + lot.costMinor - keptCost
+    need = '0'
+    if (rest !== '0') left.push({ ...lot, units: rest, costMinor: keptCost })
+  }
+  return { left, costMinor: cost, uncovered: need }
+}
+
 /** A decimal string as minor units, e.g. a cash balance of "12.345" is 1235. */
 export function decimalToMinor(decimal: string): Minor {
   return valueMinor(decimal, '1')

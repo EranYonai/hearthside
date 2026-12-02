@@ -8,9 +8,11 @@ import {
   removeHolding,
   saveFundFacts,
   saveHolding,
+  sellHolding,
   updateInvestmentAccount,
   type HoldingInput,
   type InvestmentAccountInput,
+  type SaleInput,
 } from '@/server/invest'
 import { saveInvestSettings } from '@/server/checkup'
 import { setDisplayCurrency } from '@/server/profile'
@@ -69,6 +71,13 @@ export async function removeHoldingAction(accountId: string, holdingId: string) 
   return runAction([...PATHS, `/invest/${accountId}`], async () => {
     await removeHolding(requireDb(), member, holdingId)
     return {}
+  })
+}
+
+export async function sellHoldingAction(accountId: string, holdingId: string, input: SaleInput) {
+  const { member } = await requireSession()
+  return runAction([...PATHS, `/invest/${accountId}`, `/invest/holding/${holdingId}`], async () => {
+    return await sellHolding(requireDb(), member, holdingId, input)
   })
 }
 

@@ -15,6 +15,7 @@ import {
   saveFundFactsAction,
   saveInvestSettingsAction,
   saveHoldingAction,
+  sellHoldingAction,
   lookupTickerAction,
   setDisplayCurrencyAction,
   updateInvestmentAccountAction,
@@ -455,6 +456,130 @@ export function RemoveHoldingButton(props: { accountId: string; holdingId: strin
       />
       {error && <Notice tone="negative">{error}</Notice>}
     </>
+  )
+}
+
+/**
+ * Sell units of a holding, or move them out of the account. The sale is kept on the holding, and
+ * selling everything closes it (then `closedHref` is where to go, if this page shows only it).
+ */
+export function SellForm(props: {
+  accountId: string
+  holdingId: string
+  /** Units held now, exact decimal string. */
+  units: string
+  currency: string
+  /** Current price, to start the sale price from. */
+  price: string | null
+  /** Today, YYYY-MM-DD, the default and latest sale date. */
+  today: string
+  closedHref?: string
+}) {
+  const router = useRouter()
+  const [how, setHow] = useState<'sold' | 'moved'>('sold')
+  const [units, setUnits] = useState('')
+  const [price, setPrice] = useState(props.price ?? '')
+  const [soldOn, setSoldOn] = useState(props.today)
+  const [toCash, setToCash] = useState(true)
+  const [done, setDone] = useState<string>()
+  const { pending, error, run } = useAction()
+  const sold = how === 'sold'
+
+  return (
+    <form
+      className="grid gap-4"
+      data-testid="sell-form"
+      onSubmit={(e) => {
+        e.preventDefault()
+        let closed = false
+        run(
+          async () => {
+            const result = await sellHoldingAction(props.accountId, props.holdingId, {
+              units,
+              price: sold ? price : '',
+              soldOn,
+              toCash: sold && toCash,
+            })
+            closed = result.ok && result.closed
+            return result
+          },
+          () => {
+            setDone(sold ? `Sold ${units} units.` : `Moved ${units} units out.`)
+            setUnits('')
+            if (closed && props.closedHref) router.push(props.closedHref)
+            else router.refresh()
+          },
+        )
+      }}
+    >
+      <fieldset className="grid gap-1">
+        <legend className="mb-1 text-body-strong">What happened</legend>
+        <label className="flex min-h-11 items-center gap-2">
+          <input type="radio" name="how" checked={sold} onChange={() => setHow('sold')} />I sold
+          them
+        </label>
+        <label className="flex min-h-11 items-center gap-2">
+          <input type="radio" name="how" checked={!sold} onChange={() => setHow('moved')} />I moved
+          them out of this account
+        </label>
+      </fieldset>
+      <div className="grid gap-1">
+        <TextField
+          label="Units"
+          name="sell-units"
+          required
+          inputMode="decimal"
+          value={units}
+          onChange={(e) => setUnits(e.target.value)}
+          autoComplete="off"
+          hint={`You hold ${props.units}. The oldest units go first`}
+        />
+        <Button
+          type="button"
+          variant="ghost"
+          className="justify-self-start"
+          onClick={() => setUnits(props.units)}
+        >
+          All {props.units}
+        </Button>
+      </div>
+      {sold && (
+        <>
+          <TextField
+            label={`Price per unit in ${props.currency}`}
+            name="sell-price"
+            required
+            inputMode="decimal"
+            value={price}
+            onChange={(e) => setPrice(e.target.value)}
+            autoComplete="off"
+            hint="Starts at the latest price"
+          />
+          <label className="flex min-h-11 items-center gap-2">
+            <input
+              type="checkbox"
+              name="to-cash"
+              checked={toCash}
+              onChange={(e) => setToCash(e.target.checked)}
+            />
+            Add the money to this account’s cash
+          </label>
+        </>
+      )}
+      <TextField
+        label={sold ? 'Sold on' : 'Moved on'}
+        name="sold-on"
+        type="date"
+        max={props.today}
+        value={soldOn}
+        onChange={(e) => setSoldOn(e.target.value)}
+      />
+      {error && <Notice tone="negative">{error}</Notice>}
+      {done && !error && <Notice tone="positive">{done}</Notice>}
+      <Button type="submit" disabled={pending} className="justify-self-start">
+        {sold ? 'Record sale' : 'Record move'}
+      </Button>
+    </form>
   )
 }
 
