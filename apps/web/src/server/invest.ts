@@ -520,6 +520,8 @@ async function lotsNow(db: Conn, holding: HoldingLots) {
       ? null
       : holding.costMinor - keptCost
   return {
+    /** False when the holding was edited below what its buys add up to; their costs don't fit. */
+    fits: earlier !== null,
     buys: kept,
     bought: new Map(buys.map((b) => [b.id, b.units])),
     rest: restUnits === null ? null : { units: restUnits, costMinor: restCost },
@@ -616,10 +618,9 @@ export async function sellHolding(
     let costMinor: number | null = null
     if (h.costMinor !== null && left !== '0') {
       const lots = await lotsNow(tx, h)
-      const taken = takeOldestFirst(
-        [...(lots.rest ? [lots.rest] : []), ...lots.buys],
-        units,
-      ).costMinor
+      const taken = !lots.fits
+        ? null
+        : takeOldestFirst([...(lots.rest ? [lots.rest] : []), ...lots.buys], units).costMinor
       const average = Math.round((h.costMinor * Number(units)) / Number(h.units))
       costMinor = Math.max(0, h.costMinor - (taken ?? average))
     }

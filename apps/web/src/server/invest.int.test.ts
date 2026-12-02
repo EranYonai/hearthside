@@ -383,6 +383,30 @@ describe.skipIf(!url)('investments (Postgres)', () => {
     expect(lots.buys.map((b) => b.units)).toEqual(['5'])
   })
 
+  it('charges the average cost when an edit left fewer units than the buys', async () => {
+    const { alex } = await home()
+    const account = await createInvestmentAccount(db, alex, {
+      name: 'Edited',
+      currency: 'USD',
+      visibility: 'household',
+    })
+    const now = new Date('2026-06-01T10:00:00Z')
+    const base = { ...fund, price: undefined }
+    const held = await saveHolding(
+      db,
+      alex,
+      account.id,
+      { ...base, units: '10', paid: '50', boughtOn: '2026-05-01' },
+      now,
+      'add',
+    )
+    // Edited down to 5 units, keeping the $500 paid: each unit now cost $100.
+    await saveHolding(db, alex, account.id, { ...base, units: '5' }, now, 'replace')
+    await sellHolding(db, alex, held.id, { units: '1', price: '120' }, now)
+    const { holding } = await getHolding(db, alex, held.id)
+    expect([holding.units, holding.costMinor]).toEqual(['4', 40000])
+  })
+
   it('lets the owner or holder edit and delete an account', async () => {
     const { alex, sam, robin } = await home()
     const account = await createInvestmentAccount(db, sam, {
