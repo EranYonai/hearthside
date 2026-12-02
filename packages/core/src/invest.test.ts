@@ -8,6 +8,9 @@ import {
   decimalToMinor,
   isAssetClass,
   isHoldingCurrency,
+  minorToDecimal,
+  subtractDecimals,
+  takeOldestFirst,
   normalizeSymbol,
   parseDecimal,
   summarizePortfolio,
@@ -147,5 +150,50 @@ describe('crossRates', () => {
 
   it('skips nonsense rates', () => {
     expect(crossRates('EUR', { USD: 0 }).size).toBe(0)
+  })
+})
+
+describe('subtractDecimals', () => {
+  it('subtracts exactly, and refuses to go below zero', () => {
+    expect(subtractDecimals('15.25', '4.75')).toBe('10.5')
+    expect(subtractDecimals('0.3', '0.1')).toBe('0.2')
+    expect(subtractDecimals('10', '10')).toBe('0')
+    expect(subtractDecimals('1', '0.0001')).toBe('0.9999')
+    expect(subtractDecimals('1', '1.5')).toBeNull()
+  })
+})
+
+describe('minorToDecimal', () => {
+  it('turns minor units into a decimal string', () => {
+    expect(minorToDecimal(123456)).toBe('1234.56')
+    expect(minorToDecimal(5)).toBe('0.05')
+    expect(minorToDecimal(100)).toBe('1')
+    expect(minorToDecimal(0)).toBe('0')
+  })
+})
+
+describe('takeOldestFirst', () => {
+  const lots = [
+    { id: 'a', units: '10', costMinor: 50000 },
+    { id: 'b', units: '5', costMinor: 32500 },
+  ]
+
+  it('takes from the oldest lot first and scales a lot partly sold', () => {
+    const r = takeOldestFirst(lots, '12')
+    expect(r.left).toEqual([{ id: 'b', units: '3', costMinor: 19500 }])
+    expect(r.costMinor).toBe(50000 + 13000)
+    expect(r.uncovered).toBe('0')
+  })
+
+  it('leaves lots alone when nothing is sold, and reports units no lot covered', () => {
+    expect(takeOldestFirst(lots, '0').left).toEqual(lots)
+    const all = takeOldestFirst(lots, '16')
+    expect([all.left, all.costMinor, all.uncovered]).toEqual([[], 82500, '1'])
+  })
+
+  it('has no cost when a lot taken from had none', () => {
+    const r = takeOldestFirst([{ units: '4', costMinor: null }, ...lots], '5')
+    expect(r.costMinor).toBeNull()
+    expect(r.left[0]).toEqual({ id: 'a', units: '9', costMinor: 45000 })
   })
 })

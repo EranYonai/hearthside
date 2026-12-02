@@ -17,6 +17,7 @@ import {
   portfolio,
   removeHolding,
   saveHolding,
+  sellHolding,
   updateInvestmentAccount,
   type HoldingInput,
 } from './invest'
@@ -285,6 +286,125 @@ describe.skipIf(!url)('investments (Postgres)', () => {
       raw`select count(*)::int as n from investment_transactions where account_id = ${account.id}`,
     )) as unknown as { n: number }[]
     expect(count!.n).toBe(0)
+  })
+
+  it('sells units oldest first, keeps each sale and adds the money to cash', async () => {
+    const { alex, robin } = await home()
+    const account = await createInvestmentAccount(db, alex, {
+      name: 'Long term',
+      currency: 'USD',
+      visibility: 'household',
+    })
+    const now = new Date('2026-06-01T10:00:00Z')
+    const base = {
+      kind: 'security',
+      symbol: 'TST1',
+      name: 'Test Fund',
+      currency: 'USD',
+      assetClass: 'global_stocks',
+    }
+    const add = (input: Omit<HoldingInput, 'kind' | 'currency'>) =>
+      saveHolding(db, alex, account.id, { ...base, ...input }, now, 'add')
+    const held = await add({ units: '10', paid: '50', boughtOn: '2026-03-03' })
+    await add({ units: '5', paid: '65', boughtOn: '2026-05-12' })
+
+    // 12 units go: all of the first buy and 2 of the second.
+    expect(
+      await sellHolding(
+        db,
+        alex,
+        held.id,
+        { units: '12', price: '70', soldOn: '2026-05-20', toCash: true },
+        now,
+      ),
+    ).toEqual({ closed: false })
+    const { holding } = await getHolding(db, alex, held.id)
+    expect([holding.units, holding.costMinor]).toEqual(['3', 19500])
+    const lots = await holdingBuys(db, holding)
+    expect(lots.rest).toBeNull()
+    expect(lots.buys.map((b) => [b.on, b.units, b.boughtUnits, b.paid, b.costMinor])).toEqual([
+      ['2026-05-12', '3', '5', '65', 19500],
+    ])
+    expect(lots.sales.map((x) => [x.on, x.units, x.price, x.amountMinor])).toEqual([
+      ['2026-05-20', '12', '70', 84000],
+    ])
+    const cash = (await listHoldings(db, alex)).find((h) => h.kind === 'cash')
+    expect([cash?.units, cash?.currency]).toEqual(['840', 'USD'])
+
+    // More than held, junk, future dates and viewers are refused.
+    const sell = (input: Parameters<typeof sellHolding>[3]) =>
+      sellHolding(db, alex, held.id, input, now)
+    await expect(sell({ units: '4' })).rejects.toThrow(AuthError)
+    await expect(sell({ units: '0' })).rejects.toThrow(AuthError)
+    await expect(sell({ units: '1', price: 'abc' })).rejects.toThrow(AuthError)
+    await expect(sell({ units: '1', soldOn: '2026-07-01' })).rejects.toThrow(AuthError)
+    await expect(sellHolding(db, robin, held.id, { units: '1' }, now)).rejects.toThrow(AuthError)
+    await expect(sellHolding(db, alex, cash!.id, { units: '1' }, now)).rejects.toThrow(AuthError)
+
+    // Moving the rest out closes the holding; the sales stay on record and the cash is untouched.
+    expect(await sell({ units: '3' })).toEqual({ closed: true })
+    await expect(getHolding(db, alex, held.id)).rejects.toThrow(AuthError)
+    const [sales] = (await db.execute(
+      raw`select count(*)::int as n from investment_transactions where account_id = ${account.id} and kind = 'sell'`,
+    )) as unknown as { n: number }[]
+    expect(sales!.n).toBe(2)
+    expect((await listHoldings(db, alex)).map((h) => h.units)).toEqual(['840'])
+
+    // Buying it again starts fresh: the old buys were all sold.
+    const again = await add({ units: '2', paid: '80', boughtOn: '2026-05-30' })
+    const fresh = await holdingBuys(db, (await getHolding(db, alex, again.id)).holding)
+    expect(fresh.rest).toBeNull()
+    expect(fresh.buys.map((b) => [b.units, b.paid])).toEqual([['2', '80']])
+  })
+
+  it("sells units the buys don't cover first, at the average when their cost isn't known", async () => {
+    const { alex } = await home()
+    const account = await createInvestmentAccount(db, alex, {
+      name: 'Old',
+      currency: 'USD',
+      visibility: 'household',
+    })
+    const now = new Date('2026-06-01T10:00:00Z')
+    // An edit with no total paid: 10 units, cost unknown, then one buy of 5.
+    const held = await saveHolding(db, alex, account.id, { ...fund, units: '10' }, now, 'replace')
+    await saveHolding(
+      db,
+      alex,
+      account.id,
+      { ...fund, price: undefined, units: '5', paid: '20', boughtOn: '2026-05-01' },
+      now,
+      'add',
+    )
+    await sellHolding(db, alex, held.id, { units: '4', price: '30' }, now)
+    const { holding } = await getHolding(db, alex, held.id)
+    expect([holding.units, holding.costMinor]).toEqual(['11', null])
+    const lots = await holdingBuys(db, holding)
+    expect(lots.rest).toEqual({ units: '6', costMinor: null })
+    expect(lots.buys.map((b) => b.units)).toEqual(['5'])
+  })
+
+  it('charges the average cost when an edit left fewer units than the buys', async () => {
+    const { alex } = await home()
+    const account = await createInvestmentAccount(db, alex, {
+      name: 'Edited',
+      currency: 'USD',
+      visibility: 'household',
+    })
+    const now = new Date('2026-06-01T10:00:00Z')
+    const base = { ...fund, price: undefined }
+    const held = await saveHolding(
+      db,
+      alex,
+      account.id,
+      { ...base, units: '10', paid: '50', boughtOn: '2026-05-01' },
+      now,
+      'add',
+    )
+    // Edited down to 5 units, keeping the $500 paid: each unit now cost $100.
+    await saveHolding(db, alex, account.id, { ...base, units: '5' }, now, 'replace')
+    await sellHolding(db, alex, held.id, { units: '1', price: '120' }, now)
+    const { holding } = await getHolding(db, alex, held.id)
+    expect([holding.units, holding.costMinor]).toEqual(['4', 40000])
   })
 
   it('lets the owner or holder edit and delete an account', async () => {

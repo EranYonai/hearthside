@@ -6,6 +6,9 @@ import {
   parseDecimal,
   summarizePortfolio,
   addDecimals,
+  minorToDecimal,
+  subtractDecimals,
+  takeOldestFirst,
   valueMinor,
   type AssetClass,
   cleanFundFacts,
@@ -418,7 +421,7 @@ export async function saveHolding(
   })
 }
 
-function cleanBoughtOn(value: unknown, now: Date): string {
+function cleanBoughtOn(value: unknown, now: Date, what = 'bought'): string {
   const today = now.toISOString().slice(0, 10)
   if (value === undefined || value === '') return today
   if (
@@ -426,7 +429,7 @@ function cleanBoughtOn(value: unknown, now: Date): string {
     !/^\d{4}-\d{2}-\d{2}$/.test(value) ||
     Number.isNaN(Date.parse(`${value}T00:00:00Z`))
   )
-    throw new AuthError('not_allowed', 'Enter the date you bought it')
+    throw new AuthError('not_allowed', `Enter the date you ${what} it`)
   if (value > today) throw new AuthError('not_allowed', 'The date can’t be in the future')
   return value
 }
@@ -444,9 +447,13 @@ async function hasPrice(db: Conn, instrumentId: string) {
 export interface BuyView {
   id: string
   on: string
+  /** Units of this buy still held, after sales (oldest buys are sold first). */
   units: string
+  /** Units this buy started with. */
+  boughtUnits: string
   /** Price paid per unit, exact decimal string. */
   paid: string
+  /** What was paid for the units still held. */
   costMinor: number
   /** Value now, and gain against what was paid; null without a current price. */
   valueMinor: number | null
@@ -455,14 +462,25 @@ export interface BuyView {
   gainRatio: number | null
 }
 
+/** One sale, or a move of units out of the account (no price). */
+export interface SaleView {
+  id: string
+  on: string
+  units: string
+  /** Price per unit it sold at; null when the units were moved out without a sale. */
+  price: string | null
+  /** What the sale brought in, in the holding's currency; 0 for a move out. */
+  amountMinor: number
+}
+
+type HoldingLots = Pick<HoldingView, 'accountId' | 'instrumentId' | 'units' | 'costMinor'>
+
 /**
- * The buys recorded for a holding, newest first, plus any units not covered by them (holdings
- * from before buys were kept, imports, or edits), shown at the average price paid when known.
+ * What is left of each buy after the sales so far, oldest first, plus any units no buy covers
+ * (holdings from before buys were kept, imports, or edits). Sales take the oldest units first,
+ * and the uncovered units count as the oldest.
  */
-export async function holdingBuys(
-  db: Conn,
-  holding: Pick<HoldingView, 'accountId' | 'instrumentId' | 'units' | 'costMinor' | 'price'>,
-): Promise<{ buys: BuyView[]; rest: { units: string; costMinor: number | null } | null }> {
+async function lotsNow(db: Conn, holding: HoldingLots) {
   const rows = await db
     .select()
     .from(investmentTransactions)
@@ -470,37 +488,75 @@ export async function holdingBuys(
       and(
         eq(investmentTransactions.accountId, holding.accountId),
         eq(investmentTransactions.instrumentId, holding.instrumentId),
-        eq(investmentTransactions.kind, 'buy'),
+        inArray(investmentTransactions.kind, ['buy', 'sell']),
       ),
     )
-    .orderBy(desc(investmentTransactions.occurredOn), desc(investmentTransactions.createdAt))
+    .orderBy(asc(investmentTransactions.occurredOn), asc(investmentTransactions.createdAt))
   const buys = rows
-    .filter((r) => r.units)
-    .map((r): BuyView => {
-      const costMinor = -r.amountMinor
-      const valueNow = holding.price === null ? null : valueMinor(r.units!, holding.price)
+    .filter((r) => r.kind === 'buy' && r.units)
+    .map((r) => ({ id: r.id, on: r.occurredOn, units: r.units!, costMinor: -r.amountMinor }))
+  const sales = rows
+    .filter((r) => r.kind === 'sell' && r.units)
+    .map((r): SaleView => ({
+      id: r.id,
+      on: r.occurredOn,
+      units: r.units!,
+      price: r.amountMinor > 0 ? unitPrice(r.amountMinor, r.units!) : null,
+      amountMinor: r.amountMinor,
+    }))
+  const sold = sales.reduce((sum, x) => addDecimals(sum, x.units), '0')
+  const tracked = buys.reduce((sum, b) => addDecimals(sum, b.units), '0')
+  const earlier = subtractDecimals(addDecimals(holding.units, sold), tracked)
+  const lots: { id: string; on: string; units: string; costMinor: number | null }[] = [
+    ...(earlier && earlier !== '0' ? [{ id: '', on: '', units: earlier, costMinor: null }] : []),
+    ...buys,
+  ]
+  const left = takeOldestFirst(lots, sold).left
+  const kept = left.filter((l) => l.id !== '') as typeof buys
+  const restUnits = left.find((l) => l.id === '')?.units ?? null
+  const keptCost = kept.reduce((sum, b) => sum + b.costMinor, 0)
+  const restCost =
+    restUnits === null || holding.costMinor === null || holding.costMinor < keptCost
+      ? null
+      : holding.costMinor - keptCost
+  return {
+    /** False when the holding was edited below what its buys add up to; their costs don't fit. */
+    fits: earlier !== null,
+    buys: kept,
+    bought: new Map(buys.map((b) => [b.id, b.units])),
+    rest: restUnits === null ? null : { units: restUnits, costMinor: restCost },
+    sales,
+  }
+}
+
+/** The buys still held for a holding, newest first, the units no buy covers, and the sales. */
+export async function holdingBuys(
+  db: Conn,
+  holding: HoldingLots & Pick<HoldingView, 'price'>,
+): Promise<{
+  buys: BuyView[]
+  rest: { units: string; costMinor: number | null } | null
+  sales: SaleView[]
+}> {
+  const lots = await lotsNow(db, holding)
+  const buys = lots.buys
+    .map((b): BuyView => {
+      const boughtUnits = lots.bought.get(b.id)!
+      const valueNow = holding.price === null ? null : valueMinor(b.units, holding.price)
       return {
-        id: r.id,
-        on: r.occurredOn,
-        units: r.units!,
-        paid: unitPrice(costMinor, r.units!),
-        costMinor,
+        id: b.id,
+        on: b.on,
+        units: b.units,
+        boughtUnits,
+        paid: unitPrice(b.costMinor, b.units),
+        costMinor: b.costMinor,
         valueMinor: valueNow,
-        gainMinor: valueNow === null ? null : valueNow - costMinor,
-        gainRatio: valueNow === null || costMinor <= 0 ? null : valueNow / costMinor - 1,
+        gainMinor: valueNow === null ? null : valueNow - b.costMinor,
+        gainRatio: valueNow === null || b.costMinor <= 0 ? null : valueNow / b.costMinor - 1,
       }
     })
-  const restUnits = buys.reduce<string | null>(
-    (left, b) => subtractDecimals(left, b.units),
-    holding.units,
-  )
-  if (restUnits === null || restUnits === '0') return { buys, rest: null }
-  const boughtCost = buys.reduce((sum, b) => sum + b.costMinor, 0)
-  const restCost =
-    holding.costMinor === null || holding.costMinor < boughtCost
-      ? null
-      : holding.costMinor - boughtCost
-  return { buys, rest: { units: restUnits, costMinor: restCost } }
+    .reverse()
+  return { buys, rest: lots.rest, sales: [...lots.sales].reverse() }
 }
 
 /** Minor units ÷ units, as a decimal string with up to 4 places. */
@@ -509,19 +565,123 @@ function unitPrice(costMinor: number, units: string): string {
   return parseDecimal(n.toFixed(4)) ?? '0'
 }
 
-/** a − b for decimal strings; null when b is larger. */
-function subtractDecimals(a: string | null, b: string): string | null {
-  if (a === null) return null
-  const scale = Math.max(a.split('.')[1]?.length ?? 0, b.split('.')[1]?.length ?? 0)
-  const toN = (d: string) => {
-    const [w, f = ''] = d.split('.')
-    return BigInt(w! + f.padEnd(scale, '0'))
-  }
-  const diff = toN(a) - toN(b)
-  if (diff < 0n) return null
-  if (scale === 0) return diff.toString()
-  const padded = diff.toString().padStart(scale + 1, '0')
-  return parseDecimal(`${padded.slice(0, -scale)}.${padded.slice(-scale)}`)
+export interface SaleInput {
+  units: unknown
+  /** Price per unit it sold at; empty when the units were moved out without selling. */
+  price?: unknown
+  /** YYYY-MM-DD; today when left out. */
+  soldOn?: unknown
+  /** Add what the sale brought in to the account's cash in the holding's currency. */
+  toCash?: unknown
+}
+
+/**
+ * Sell units of a holding, or move them out of the account. The sale is kept, the units go
+ * down, and what was paid goes down by the cost of the units sold (oldest first). Selling every
+ * unit closes the holding; its buys and sales stay on record.
+ */
+export async function sellHolding(
+  db: Db,
+  member: MemberRow,
+  holdingId: string,
+  input: SaleInput,
+  now = new Date(),
+): Promise<{ closed: boolean }> {
+  const [found] = await db
+    .select({ accountId: holdings.accountId })
+    .from(holdings)
+    .where(and(eq(holdings.id, holdingId), eq(holdings.householdId, member.householdId)))
+  if (!found) throw new AuthError('not_found', 'That holding isn’t here')
+  const account = await getVisibleInvestmentAccount(db, member, found.accountId)
+  assertManage(member, account)
+  const units = parseDecimal(input.units)
+  if (!units || units === '0') throw new AuthError('not_allowed', 'Enter how many units, like 12.5')
+  const blankPrice = input.price === undefined || input.price === ''
+  const price = blankPrice ? null : parseDecimal(input.price)
+  if (!blankPrice && price === null)
+    throw new AuthError('not_allowed', 'Enter the price as a number')
+  const soldOn = cleanBoughtOn(input.soldOn, now, 'sold')
+  return db.transaction(async (tx) => {
+    const [h] = await tx.select().from(holdings).where(eq(holdings.id, holdingId)).for('update')
+    if (!h) throw new AuthError('not_found', 'That holding isn’t here')
+    const [instrument] = await tx
+      .select()
+      .from(instruments)
+      .where(eq(instruments.id, h.instrumentId))
+    if (instrument!.kind !== 'security')
+      throw new AuthError('not_allowed', 'Change cash by editing it, or add money in or out')
+    const left = subtractDecimals(h.units, units)
+    if (left === null)
+      throw new AuthError('not_allowed', `You hold ${h.units} units, so you can sell up to that`)
+
+    // What was paid for the units sold: oldest first, or the average when that isn't known.
+    let costMinor: number | null = null
+    if (h.costMinor !== null && left !== '0') {
+      const lots = await lotsNow(tx, h)
+      const taken = !lots.fits
+        ? null
+        : takeOldestFirst([...(lots.rest ? [lots.rest] : []), ...lots.buys], units).costMinor
+      const average = Math.round((h.costMinor * Number(units)) / Number(h.units))
+      costMinor = Math.max(0, h.costMinor - (taken ?? average))
+    }
+
+    const amountMinor = price === null ? 0 : valueMinor(units, price)
+    await tx.insert(investmentTransactions).values({
+      householdId: member.householdId,
+      accountId: h.accountId,
+      instrumentId: h.instrumentId,
+      kind: 'sell',
+      occurredOn: soldOn,
+      units,
+      amountMinor,
+      currency: instrument!.currency,
+      source: 'manual',
+    })
+    if (left === '0') await tx.delete(holdings).where(eq(holdings.id, h.id))
+    else
+      await tx
+        .update(holdings)
+        .set({ units: left, costMinor, updatedAt: now })
+        .where(eq(holdings.id, h.id))
+
+    if (input.toCash === true && amountMinor > 0) {
+      const cash = await upsertInstrument(
+        tx,
+        member,
+        cleanHolding({
+          kind: 'cash',
+          currency: instrument!.currency,
+          units: minorToDecimal(amountMinor),
+        }),
+      )
+      const [existing] = await tx
+        .select()
+        .from(holdings)
+        .where(and(eq(holdings.accountId, h.accountId), eq(holdings.instrumentId, cash.id)))
+        .for('update')
+      if (existing)
+        await tx
+          .update(holdings)
+          .set({ units: addDecimals(existing.units, minorToDecimal(amountMinor)), updatedAt: now })
+          .where(eq(holdings.id, existing.id))
+      else
+        await tx.insert(holdings).values({
+          householdId: member.householdId,
+          accountId: h.accountId,
+          instrumentId: cash.id,
+          units: minorToDecimal(amountMinor),
+          costMinor: null,
+          source: 'manual',
+        })
+    }
+    await audit(tx, {
+      householdId: member.householdId,
+      memberId: member.id,
+      action: 'holding.sold',
+      detail: { accountId: h.accountId, holdingId: h.id, closed: left === '0' },
+    })
+    return { closed: left === '0' }
+  })
 }
 
 /**
@@ -609,7 +769,7 @@ export async function removeHolding(db: Conn, member: MemberRow, holdingId: stri
         and(
           eq(investmentTransactions.accountId, row.accountId),
           eq(investmentTransactions.instrumentId, row.instrumentId),
-          eq(investmentTransactions.kind, 'buy'),
+          inArray(investmentTransactions.kind, ['buy', 'sell']),
         ),
       )
   })

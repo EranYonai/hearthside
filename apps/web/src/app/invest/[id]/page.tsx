@@ -25,6 +25,7 @@ import {
   MovementForm,
   RemoveHoldingButton,
   RemoveMovementButton,
+  SellForm,
 } from '../client'
 import { AccountMark } from '@/components/AccountCard'
 
@@ -176,7 +177,9 @@ export default async function InvestmentAccountPage({
                     href={`/invest/holding/${h.id}`}
                     className="inline-flex min-h-11 items-center gap-1 justify-self-start text-body-strong text-brand-ink underline"
                   >
-                    {h.kind === 'security' ? 'Price history and fund facts' : 'Details'}
+                    {h.kind === 'security'
+                      ? 'Buys, sales, price history and fund facts'
+                      : 'Details'}
                   </Link>
                   {manage && (
                     <>
@@ -192,6 +195,23 @@ export default async function InvestmentAccountPage({
                           units: h.units,
                         }}
                       />
+                      {h.kind === 'security' && (
+                        <details className="rounded-md border border-line p-3">
+                          <summary className="cursor-pointer text-body-strong text-brand-ink">
+                            Sell or move out
+                          </summary>
+                          <div className="pt-3">
+                            <SellForm
+                              accountId={account.id}
+                              holdingId={h.id}
+                              units={h.units}
+                              currency={h.currency}
+                              price={h.price}
+                              today={dayOf(new Date())}
+                            />
+                          </div>
+                        </details>
+                      )}
                       <div className="justify-self-start">
                         <RemoveHoldingButton
                           accountId={account.id}

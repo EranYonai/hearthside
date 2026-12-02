@@ -9,3 +9,5 @@ allowBuilds:
 minimumReleaseAgeExclude:
   - lucide-react@1.65.0
   - postgres@4.0.0
+overrides:
+  cross-spawn: ^7.1.2
