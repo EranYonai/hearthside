@@ -83,8 +83,13 @@ function readRow(
     if (cell(row, map.debit) || cell(row, map.credit))
       amountMinor = Math.abs(credit) - Math.abs(debit)
   }
-  const currency = parseCurrency(cell(row, map.originalCurrency))
-  const original = parseAmount(cell(row, map.originalAmount))
+  // Some statements put the currency next to the original amount: "1,250.00 THB".
+  const originalCell = cell(row, map.originalAmount)
+  const inline = /(?:^|\s)([A-Z]{3}|[₪$€£])(?=\s|$)/.exec(originalCell)
+  const currency =
+    parseCurrency(cell(row, map.originalCurrency)) ??
+    (inline ? parseCurrency(inline[1]!) : undefined)
+  const original = parseAmount(inline ? originalCell.replace(inline[0], ' ') : originalCell)
   if (amountMinor === undefined) {
     let charged = parseAmount(cell(row, map.amount))
     if (charged === undefined && original !== undefined && (!currency || currency === 'ILS'))

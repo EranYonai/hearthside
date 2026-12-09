@@ -10,6 +10,9 @@ moves the Unreleased notes under the new version.
 
 ### Added
 
+- Right-to-left (Hebrew) PDF exports now import: columns are read by their right edge, headers
+  can span several lines, wrapped cells join their row, and each row gets the date from the
+  file's total line.
 - Budgets: a monthly limit per category for the whole household, with progress for each month,
   a pace mark for the current one, starting limits suggested from recent months, a Home card,
   and the budget shown when Activity is filtered to one category.
