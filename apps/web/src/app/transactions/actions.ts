@@ -6,6 +6,7 @@ import { resetCategorizer, scheduleCategorize } from '@/server/categorize'
 import { canEdit, dismissAlert, setCategory } from '@/server/ledger'
 import { AuthError } from '@/server/repo'
 import { requireSession } from '@/server/session'
+import { addTag, removeTag } from '@/server/tags'
 
 export async function setCategoryAction(id: string, category: string | null, remember: boolean) {
   const { member } = await requireSession()
@@ -38,5 +39,27 @@ export async function dismissAlertAction(id: string) {
   return runAction(['/transactions', '/'], async () => {
     await dismissAlert(requireDb(), member, String(id))
     return {}
+  })
+}
+
+/** Put a tag on transactions: an existing one by id, or a new one by name. */
+export async function addTagAction(ids: string[], tag: { id: string } | { name: string }) {
+  const { member } = await requireSession()
+  return runAction(['/transactions', '/settings'], async () => {
+    if (!Array.isArray(ids)) throw new AuthError('not_found', 'Pick some transactions')
+    const which =
+      tag && typeof tag === 'object' && 'id' in tag
+        ? { id: String(tag.id) }
+        : { name: String((tag as { name?: unknown })?.name ?? '') }
+    const { tag: t, added } = await addTag(requireDb(), member, ids.map(String), which)
+    return { tag: t, added }
+  })
+}
+
+export async function removeTagAction(ids: string[], tagId: string) {
+  const { member } = await requireSession()
+  return runAction(['/transactions', '/settings'], async () => {
+    if (!Array.isArray(ids)) throw new AuthError('not_found', 'Pick some transactions')
+    return removeTag(requireDb(), member, ids.map(String), String(tagId))
   })
 }

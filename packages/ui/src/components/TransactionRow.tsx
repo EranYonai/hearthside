@@ -1,4 +1,5 @@
 import type { Minor } from '@hearthside/core'
+import { Check } from 'lucide-react'
 import type { HTMLAttributes, ReactNode } from 'react'
 import { cx } from '../cx'
 import { Amount } from './Amount'
@@ -20,6 +21,11 @@ export interface TransactionRowProps {
   onSelect?: () => void
   /** Accessible name for the button. */
   selectLabel?: string
+  /**
+   * When set, the row is one of a set being picked: a check shows instead of the category
+   * icon, and the button reports whether it is picked.
+   */
+  selected?: boolean
   /** Rendered inside the row after it, e.g. a dialog or a notice. */
   children?: ReactNode
   className?: string
@@ -36,12 +42,26 @@ export function TransactionRow({
   pending = false,
   onSelect,
   selectLabel,
+  selected,
   children,
   className,
 }: TransactionRowProps) {
   const body = (
     <>
-      <CategoryIcon category={category} />
+      {selected === undefined ? (
+        <CategoryIcon category={category} />
+      ) : (
+        <span
+          aria-hidden
+          data-testid="row-check"
+          className={cx(
+            'grid size-9 flex-none place-items-center rounded-pill border-2',
+            selected ? 'border-brand bg-brand text-on-brand' : 'border-line',
+          )}
+        >
+          {selected && <Check size={20} strokeWidth={3} />}
+        </span>
+      )}
       <div className="grid min-w-0 flex-1">
         <span className="flex items-center gap-1 overflow-hidden text-body-strong text-ellipsis whitespace-nowrap">
           <bdi className="truncate">{merchant}</bdi>
@@ -80,6 +100,7 @@ export function TransactionRow({
             type="button"
             onClick={onSelect}
             aria-label={selectLabel}
+            aria-pressed={selected}
             className={cx(
               row,
               'w-full rounded-md text-start hover:bg-surface-2 active:bg-surface-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',

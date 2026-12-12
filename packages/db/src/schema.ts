@@ -403,6 +403,43 @@ export const importExclusions = pgTable(
   (t) => [uniqueIndex('import_exclusions_dedup_idx').on(t.accountId, t.dedupKey)],
 )
 
+/**
+ * Free-form labels that sit next to categories, e.g. a trip. A transaction can carry several.
+ * Names are the household's own text, so they are sealed; name_key keeps them unique.
+ */
+export const tags = pgTable(
+  'tags',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    householdId: uuid('household_id')
+      .notNull()
+      .references(() => households.id, { onDelete: 'cascade' }),
+    name: encText('tags', 'name').notNull(),
+    /** blindIndex(lowercased name). */
+    nameKey: text('name_key').notNull(),
+    createdBy: uuid('created_by').references(() => members.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('tags_name_idx').on(t.householdId, t.nameKey)],
+)
+
+export const transactionTags = pgTable(
+  'transaction_tags',
+  {
+    transactionId: uuid('transaction_id')
+      .notNull()
+      .references(() => transactions.id, { onDelete: 'cascade' }),
+    tagId: uuid('tag_id')
+      .notNull()
+      .references(() => tags.id, { onDelete: 'cascade' }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.transactionId, t.tagId] }),
+    index('transaction_tags_tag_idx').on(t.tagId),
+  ],
+)
+
 /** "Always file this description under that category." */
 export const categoryRules = pgTable(
   'category_rules',
@@ -791,6 +828,7 @@ export type AccountRow = typeof accounts.$inferSelect
 export type TransactionRow = typeof transactions.$inferSelect
 export type ImportBatchRow = typeof importBatches.$inferSelect
 export type HouseholdCategoryRow = typeof householdCategories.$inferSelect
+export type TagRow = typeof tags.$inferSelect
 export type InvestmentAccountRow = typeof investmentAccounts.$inferSelect
 export type InstrumentRow = typeof instruments.$inferSelect
 export type HoldingRow = typeof holdings.$inferSelect

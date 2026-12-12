@@ -10,6 +10,10 @@ moves the Unreleased notes under the new version.
 
 ### Added
 
+- Tags next to categories, for things like a trip: tag one transaction from its sheet, or pick
+  many with Select in Activity. Activity filters by tag (all dates) and by a From/To date range,
+  with the usual total and category split. Settings lists each tag with its total, and renames
+  or deletes it. Tag names are stored encrypted.
 - Right-to-left (Hebrew) PDF exports now import: columns are read by their right edge, headers
   can span several lines, wrapped cells join their row, each table in the file keeps its own
   columns, and each row gets the date from the file's total line.

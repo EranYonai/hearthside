@@ -19,8 +19,10 @@ import { appInviteSummary, countHomes, listInviteRequests } from '@/server/app-i
 import { backupAge, getBackupKey, lastBackupDownload } from '@/server/backups'
 import { listCustomCategories } from '@/server/categories'
 import { requireSession } from '@/server/session'
+import { tagSummaries } from '@/server/tags'
 import { ProfileForm, RestartWelcome } from '../welcome/client'
 import { CategoryManager } from './categories'
+import { TagManager } from './tags'
 import {
   AppInviteCreator,
   DownloadBackup,
@@ -57,10 +59,11 @@ export default async function SettingsPage() {
       member.serverAdmin ? getBackupKey(db, household.id) : Promise.resolve(undefined),
     ],
   )
-  const [friends, requests, homes] = await Promise.all([
+  const [friends, requests, homes, tags] = await Promise.all([
     appInviteSummary(db, member),
     member.serverAdmin ? listInviteRequests(db, member) : Promise.resolve([]),
     member.serverAdmin ? countHomes(db, member) : Promise.resolve(0),
+    tagSummaries(db, member),
   ])
   const editor = member.role !== 'viewer'
   const waiting = people.filter((p) => !isApproved(p))
@@ -103,6 +106,14 @@ export default async function SettingsPage() {
         ) : (
           custom.length > 0 && <p>Yours: {custom.map((c) => c.label).join(', ')}.</p>
         )}
+      </Card>
+
+      <Card aria-labelledby="tags">
+        <Label id="tags">Tags</Label>
+        <p className="text-caption text-ink-muted">
+          Tags sit next to categories, for things like a trip. Tap one to see its transactions.
+        </p>
+        <TagManager tags={tags} editable={editor} />
       </Card>
 
       <Card aria-labelledby="passkeys">
