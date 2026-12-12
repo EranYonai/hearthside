@@ -477,6 +477,46 @@ test('the year view shows money in and out and each category', async () => {
   await expect(owner.getByText(/^Nothing repeats yet/)).toBeVisible()
 })
 
+test('tags several transactions at once, filters by the tag and shows its total', async () => {
+  await owner.goto('/transactions?month=2026-10')
+  const list = owner.getByTestId('transactions')
+  await expect(list.getByRole('listitem')).toHaveCount(3)
+  await owner.getByRole('button', { name: 'Select', exact: true }).click()
+  await list.getByRole('button').nth(0).click()
+  await list.getByRole('button').nth(1).click()
+  await expect(list.getByRole('button', { pressed: true })).toHaveCount(2)
+  await expect(owner.getByText('2 selected')).toBeVisible()
+  await owner.getByRole('button', { name: 'Tag', exact: true }).click()
+  const sheet = owner.getByRole('dialog', { name: 'Tag 2 transactions' })
+  await sheet.getByRole('textbox', { name: 'New tag' }).fill('Trip-test')
+  await sheet.getByRole('button', { name: 'Add' }).click()
+  await expect(owner.getByText('Tagged 2 with #Trip-test.')).toBeVisible()
+  await expect(list.getByText(/#Trip-test · /)).toHaveCount(2)
+
+  // The tag filter covers all dates, with its own total.
+  await owner.getByText('More filters').click()
+  await owner.getByRole('combobox', { name: 'Tag' }).selectOption({ label: '#Trip-test' })
+  await expect(owner.getByRole('heading', { name: '#Trip-test' })).toBeVisible()
+  await expect(list.getByRole('listitem')).toHaveCount(2)
+  await expect(owner.getByLabel('Spent on #Trip-test')).toBeVisible()
+
+  // One row's sheet takes a tag off.
+  await list.getByRole('button').first().click()
+  await owner.getByRole('dialog').getByRole('button', { name: 'Remove #Trip-test' }).click()
+  await expect(list.getByRole('listitem')).toHaveCount(1)
+
+  // Settings lists it; deleting it leaves the transactions.
+  await owner.goto('/settings')
+  const tags = owner.getByTestId('tag-list')
+  await expect(tags).toContainText('#Trip-test')
+  await expect(tags).toContainText('1 transaction')
+  await tags.getByRole('button', { name: 'Delete #Trip-test' }).click()
+  await tags.getByRole('button', { name: 'Delete tag' }).click()
+  await expect(owner.getByTestId('tag-list')).toHaveCount(0)
+  await owner.goto('/transactions?month=2026-10')
+  await expect(list.getByRole('listitem')).toHaveCount(3)
+})
+
 test('budgets set a monthly limit per category and show progress', async () => {
   await owner.goto('/')
   await owner.getByTestId('home-budgets').getByRole('link', { name: 'Set budgets' }).click()
@@ -787,6 +827,7 @@ test('no page is wider than a phone screen', async ({ browser }) => {
     '/invest/trends',
     '/transactions',
     '/transactions?month=2026-10',
+    '/transactions?from=2026-10-01&to=2026-10-31',
     '/budgets?month=2026-10',
     '/accounts',
     accounts!,

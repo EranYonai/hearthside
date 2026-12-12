@@ -162,6 +162,13 @@
       "when": 1793957867887,
       "tag": "0022_friend_invites",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797060778863,
+      "tag": "0023_tags",
+      "breakpoints": true
     }
   ]
 }

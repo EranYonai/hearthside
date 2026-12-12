@@ -26,6 +26,7 @@ import {
 import { createAppInvite, markRequestHandled, revokeAppInvite } from '@/server/app-invites'
 import { setBackupKey } from '@/server/backups'
 import { requireSession } from '@/server/session'
+import { deleteTag, renameTag } from '@/server/tags'
 
 type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string }
 
@@ -198,6 +199,25 @@ export async function linkBackupKeyAction(key: { recipient: string; credentialId
   const { member } = await requireSession()
   return run(async () => {
     await setBackupKey(requireDb(), member, key)
+    return {}
+  })
+}
+
+export async function renameTagAction(id: string, name: string) {
+  const { member } = await requireSession()
+  return run(async () => {
+    await renameTag(requireDb(), member, String(id), String(name))
+    revalidatePath('/transactions')
+    return {}
+  })
+}
+
+/** Deletes the tag only; its transactions stay. */
+export async function deleteTagAction(id: string) {
+  const { member } = await requireSession()
+  return run(async () => {
+    await deleteTag(requireDb(), member, String(id))
+    revalidatePath('/transactions')
     return {}
   })
 }

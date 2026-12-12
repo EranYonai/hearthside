@@ -86,6 +86,35 @@ describe('Amount', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Change category for Shop' }))
     expect(onSelect).toHaveBeenCalledOnce()
   })
+
+  it('shows a check and reports being picked when selected is set', () => {
+    const { rerender } = render(
+      <TransactionRow
+        category="other"
+        merchant="Shop"
+        meta="Uncategorized"
+        minor={-100}
+        onSelect={() => {}}
+        selectLabel="Shop"
+        selected={false}
+      />,
+    )
+    expect(screen.getByRole('button', { name: 'Shop' })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByTestId('row-check')).toBeEmptyDOMElement()
+    rerender(
+      <TransactionRow
+        category="other"
+        merchant="Shop"
+        meta="Uncategorized"
+        minor={-100}
+        onSelect={() => {}}
+        selectLabel="Shop"
+        selected
+      />,
+    )
+    expect(screen.getByRole('button', { name: 'Shop' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('row-check').querySelector('svg')).not.toBeNull()
+  })
 })
 
 describe('CategoryIcon', () => {

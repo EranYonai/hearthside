@@ -1,13 +1,6 @@
 import { ALERT_LABELS } from '@hearthside/core'
 import { accountLook, budgetMonth, cardBillNote, emptyFlow } from '@hearthside/core'
-import {
-  Amount,
-  buttonClasses,
-  Card,
-  Label,
-  SpendingBreakdown,
-  TransactionList,
-} from '@hearthside/ui'
+import { Amount, buttonClasses, Card, Label, SpendingBreakdown } from '@hearthside/ui'
 import { ChevronLeft, ChevronRight, FileUp, Search } from 'lucide-react'
 import type { Metadata } from 'next'
 import Link from 'next/link'
@@ -17,7 +10,9 @@ import { requireDb } from '@/lib/db'
 import { isMonth, monthName, shiftMonth } from '@/lib/month'
 import {
   canEdit,
+  hasOwnRange,
   holderOf,
+  isDay,
   listAccounts,
   listMonths,
   listTransactions,
@@ -29,7 +24,8 @@ import { listMembers } from '@/server/repo'
 import { requireSession } from '@/server/session'
 import { householdCategorySet } from '@/server/categories'
 import { listBudgets } from '@/server/budgets'
-import { AutoFilterForm, CategorisedRow, CategorizeNow, type TxView } from './client'
+import { listTags, tagsOf } from '@/server/tags'
+import { ActivityList, AutoFilterForm, CategorizeNow, type TxView } from './client'
 import { ViewSwitch, YearView } from './year'
 
 export const metadata: Metadata = { title: 'Transactions · Hearthside' }
@@ -38,6 +34,20 @@ export const dynamic = 'force-dynamic'
 const shortMonth = new Intl.DateTimeFormat('en-GB', { month: 'short', timeZone: 'UTC' })
 const TREND_MONTHS = 6
 const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+const fullDay = new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+  timeZone: 'UTC',
+})
+const MAX_RANGE_BARS = 12
+
+/** Every YYYY-MM from the first to the last, the last `max` of them. */
+function monthsBetween(first: string, last: string, max: number): string[] {
+  const out: string[] = []
+  for (let m = first; m <= last && out.length < 600; m = shiftMonth(m, 1)) out.push(m)
+  return out.slice(-max)
+}
 const selectClass = 'min-h-11 w-full min-w-0 rounded-md border border-line bg-surface-2 px-3'
 
 type Search = Record<string, string | string[] | undefined>
@@ -52,11 +62,16 @@ export default async function TransactionsPage({
   const params = await searchParams
   const one = (k: string) => (typeof params[k] === 'string' ? (params[k] as string) : undefined)
 
-  const [months, allAccounts, people] = await Promise.all([
+  const [months, allAccounts, people, tags] = await Promise.all([
     listMonths(db, member),
     listAccounts(db, member),
     listMembers(db, household.id),
+    listTags(db, household.id),
   ])
+  const tag = tags.find((t) => t.id === one('tag'))
+  let from = isDay(one('from')) ? one('from') : undefined
+  let to = isDay(one('to')) ? one('to') : undefined
+  if (from && to && from > to) [from, to] = [to, from]
   const month = isMonth(one('month'))
     ? one('month')!
     : (months[0] ?? new Date().toISOString().slice(0, 7))
@@ -73,7 +88,11 @@ export default async function TransactionsPage({
     ...(accountId ? { accountId } : {}),
     ...(one('category') ? { category: one('category')! } : {}),
     ...(one('q') ? { search: one('q')!.slice(0, 100) } : {}),
+    ...(tag ? { tagId: tag.id } : {}),
+    ...(from ? { from } : {}),
+    ...(to ? { to } : {}),
   }
+  const ranged = hasOwnRange(filter)
   const query = (change: Record<string, string | undefined>) => {
     const p = new URLSearchParams()
     for (const [k, v] of Object.entries({ ...(params as Record<string, string>), ...change }))
@@ -88,26 +107,36 @@ export default async function TransactionsPage({
       : Number(month.slice(0, 4))
   const switchHref = (v: 'month' | 'year') =>
     v === 'year'
-      ? query({ view: 'year', year: month.slice(0, 4), category: '' })
+      ? query({ view: 'year', year: month.slice(0, 4), category: '', from: '', to: '' })
       : query({
           view: '',
           year: '',
           month: String(year) === month.slice(0, 4) ? month : `${year}-12`,
         })
-  const trendMonths = Array.from({ length: TREND_MONTHS }, (_, i) =>
-    shiftMonth(month, i - TREND_MONTHS + 1),
-  )
   // A budget line shows when one category is open across every account the member sees.
   const budgetCategory =
-    filter.category && !type && !holderId && !accountId && !filter.search
+    filter.category && !type && !holderId && !accountId && !filter.search && !ranged
       ? filter.category
       : undefined
-  const [rows, sum, categories, trend, limits] = await Promise.all([
+  const [rows, sum, categories, limits] = await Promise.all([
     listTransactions(db, member, filter),
     totals(db, member, filter),
     householdCategorySet(db, member.householdId),
-    monthlySpending(db, member, filter, trendMonths),
     budgetCategory ? listBudgets(db, member) : [],
+  ])
+  // With its own dates, the bars cover the months it spans (the rows', when a side is open).
+  const dates = rows.map((r) => String(r.t.occurredOn)).sort()
+  const firstMonth = (from ?? dates[0] ?? month).slice(0, 7)
+  const lastMonth = (to ?? dates.at(-1) ?? month).slice(0, 7)
+  const trendMonths = ranged
+    ? monthsBetween(firstMonth, lastMonth, MAX_RANGE_BARS)
+    : Array.from({ length: TREND_MONTHS }, (_, i) => shiftMonth(month, i - TREND_MONTHS + 1))
+  const [trend, tagMap] = await Promise.all([
+    monthlySpending(db, member, filter, trendMonths),
+    tagsOf(
+      db,
+      rows.map((r) => r.t.id),
+    ),
   ])
   const limit = limits.find((l) => l.category === budgetCategory)
   const budget = limit
@@ -153,8 +182,8 @@ export default async function TransactionsPage({
     month: m.month,
     label: shortMonth.format(new Date(`${m.month}-01`)),
     minor: m.spent,
-    href: query({ month: m.month }),
-    current: m.month === month,
+    href: ranged ? query({ month: m.month, from: '', to: '' }) : query({ month: m.month }),
+    current: !ranged && m.month === month,
   }))
   const account = accountId ? allAccounts.find((a) => a.id === accountId) : undefined
   const accountNames = new Map(allAccounts.map((a) => [a.id, a.name]))
@@ -191,44 +220,79 @@ export default async function TransactionsPage({
     ...(t.installmentN && t.installmentTotal
       ? { installment: { n: t.installmentN, total: t.installmentTotal } }
       : {}),
+    tags: tagMap.get(t.id) ?? [],
   }))
-  const label = monthName.format(new Date(`${month}-01`))
+  const dayLabel = (d: string) => fullDay.format(new Date(`${d}T00:00:00Z`))
+  const span =
+    from && to
+      ? from === to
+        ? dayLabel(from)
+        : `${dayLabel(from)} – ${dayLabel(to)}`
+      : from
+        ? `From ${dayLabel(from)}`
+        : to
+          ? `Until ${dayLabel(to)}`
+          : undefined
+  const label = ranged
+    ? tag
+      ? `#${tag.name}${span ? ` · ${span}` : ''}`
+      : span!
+    : monthName.format(new Date(`${month}-01`))
   // Filters other than search, to open the filter panel when any is on.
-  const narrowed = [holderId, accountId, filter.category].filter(Boolean).length
+  const narrowed = [holderId, accountId, filter.category, tag, from, to].filter(Boolean).length
+  const tagOptions = tags.map((t) => ({ id: t.id, name: t.name }))
 
   return (
     <AppShell household={household.name} current="/transactions">
-      <div className="flex items-center justify-between gap-2">
-        <Link
-          href={query({ month: shiftMonth(month, -1) })}
-          aria-label="Previous month"
-          className={buttonClasses('ghost')}
-        >
-          <ChevronLeft aria-hidden />
-        </Link>
-        <h1 className="font-display text-title">{label}</h1>
-        <Link
-          href={query({ month: shiftMonth(month, 1) })}
-          aria-label="Next month"
-          className={buttonClasses('ghost')}
-        >
-          <ChevronRight aria-hidden />
-        </Link>
-      </div>
+      {ranged ? (
+        <div className="grid justify-items-center gap-1 text-center">
+          <h1 className="font-display text-title">
+            <bdi>{label}</bdi>
+          </h1>
+          <Link
+            href={query({ tag: '', from: '', to: '' })}
+            className="text-body-strong text-brand-ink"
+          >
+            Back to months
+          </Link>
+        </div>
+      ) : (
+        <div className="flex items-center justify-between gap-2">
+          <Link
+            href={query({ month: shiftMonth(month, -1) })}
+            aria-label="Previous month"
+            className={buttonClasses('ghost')}
+          >
+            <ChevronLeft aria-hidden />
+          </Link>
+          <h1 className="font-display text-title">{label}</h1>
+          <Link
+            href={query({ month: shiftMonth(month, 1) })}
+            aria-label="Next month"
+            className={buttonClasses('ghost')}
+          >
+            <ChevronRight aria-hidden />
+          </Link>
+        </div>
+      )}
 
       <ViewSwitch view="month" href={switchHref} />
       {tabs.length > 2 && <KindTabs tabs={tabs} type={type} query={query} />}
 
       <Card
         className="min-w-0"
-        aria-label={type === 'bank' ? `Money out in ${label}` : `Spent in ${label}`}
+        aria-label={
+          type === 'bank'
+            ? `Money out ${ranged ? 'for' : 'in'} ${label}`
+            : `Spent ${ranged ? 'on' : 'in'} ${label}`
+        }
       >
         <Label>
           {account
             ? `${account.name} · ${label}`
             : type === 'bank'
-              ? `Money out in ${label}`
-              : `Spent in ${label}`}
+              ? `Money out ${ranged ? 'for' : 'in'} ${label}`
+              : `Spent ${ranged ? 'on' : 'in'} ${label}`}
         </Label>
         <Amount minor={-spent} whole hero />
         <SpendingBreakdown
@@ -341,6 +405,29 @@ export default async function TransactionsPage({
                 ))}
               </select>
             </label>
+            {tags.length > 0 && (
+              <label className="grid gap-1">
+                <span className="text-caption text-ink-muted">Tag</span>
+                <select name="tag" defaultValue={tag?.id ?? ''} className={selectClass}>
+                  <option value="">Any tag</option>
+                  {tags.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      #{t.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-2 pt-2">
+            <label className="grid min-w-0 gap-1">
+              <span className="text-caption text-ink-muted">From</span>
+              <input type="date" name="from" defaultValue={from ?? ''} className={selectClass} />
+            </label>
+            <label className="grid min-w-0 gap-1">
+              <span className="text-caption text-ink-muted">To</span>
+              <input type="date" name="to" defaultValue={to ?? ''} className={selectClass} />
+            </label>
           </div>
         </details>
       </AutoFilterForm>
@@ -354,7 +441,9 @@ export default async function TransactionsPage({
         </div>
         {views.length === 0 ? (
           <div className="grid gap-3">
-            <p className="text-ink-muted">Nothing here for {label}.</p>
+            <p className="text-ink-muted">
+              Nothing here for <bdi>{label}</bdi>.
+            </p>
             {editable && (
               <Link href="/import" className={`${buttonClasses('secondary')} justify-self-start`}>
                 <FileUp aria-hidden />
@@ -363,11 +452,7 @@ export default async function TransactionsPage({
             )}
           </div>
         ) : (
-          <TransactionList className="-mx-2" data-testid="transactions">
-            {views.map((tx) => (
-              <CategorisedRow key={tx.id} tx={tx} editable={editable} options={options} />
-            ))}
-          </TransactionList>
+          <ActivityList views={views} editable={editable} options={options} tags={tagOptions} />
         )}
       </Card>
     </AppShell>

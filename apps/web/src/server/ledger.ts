@@ -34,7 +34,15 @@ import { linkLoansAndRent } from './loans'
 import { audit, AuthError, type Tx } from './repo'
 import { sha256 } from './tokens'
 
-const { accounts, importBatches, importExclusions, transactions, categoryRules, members } = schema
+const {
+  accounts,
+  importBatches,
+  importExclusions,
+  transactions,
+  transactionTags,
+  categoryRules,
+  members,
+} = schema
 
 type Conn = Parameters<typeof audit>[0]
 
@@ -563,7 +571,13 @@ export function monthRange(month: string): [string, string] {
 }
 
 export interface TransactionFilter {
+  /** YYYY-MM. Used when there's no from/to, and no tag. */
   month: string
+  /** YYYY-MM-DD, both ends included. Either one alone leaves the other end open. */
+  from?: string
+  to?: string
+  /** Only transactions with this tag. With no from/to, all dates. */
+  tagId?: string
   accountId?: string
   /** Only cards, or only bank accounts. */
   kind?: AccountKind
@@ -572,6 +586,35 @@ export interface TransactionFilter {
   /** A category slug, or 'none' for uncategorized. */
   category?: string
   search?: string
+}
+
+/** A YYYY-MM-DD that is a real day. */
+export function isDay(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const d = new Date(`${value}T00:00:00Z`)
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value
+}
+
+function nextDay(day: string): string {
+  const d = new Date(`${day}T00:00:00Z`)
+  d.setUTCDate(d.getUTCDate() + 1)
+  return d.toISOString().slice(0, 10)
+}
+
+/** True when the filter picks its own dates (from/to or a tag) instead of a month. */
+export function hasOwnRange(f: Pick<TransactionFilter, 'from' | 'to' | 'tagId'>): boolean {
+  return Boolean(f.from || f.to || f.tagId)
+}
+
+/** [first day, day after the last) for a filter: its from/to, all time for a tag, or its month. */
+export function filterRange(f: Pick<TransactionFilter, 'month' | 'from' | 'to' | 'tagId'>) {
+  if (f.from || f.to) {
+    if ((f.from && !isDay(f.from)) || (f.to && !isDay(f.to)))
+      throw new AuthError('not_found', 'Bad date')
+    return [f.from ?? '0001-01-01', f.to ? nextDay(f.to) : '9999-12-31'] as [string, string]
+  }
+  if (f.tagId) return ['0001-01-01', '9999-12-31'] as [string, string]
+  return monthRange(f.month)
 }
 
 // Descriptions and amounts are encrypted, so search and totals run here after reading.
@@ -593,6 +636,10 @@ function filterConditions(
   else if (f.category === 'none') conditions.push(isNull(transactions.category))
   else if (f.category && (isCategory(f.category) || f.category.startsWith(CUSTOM_PREFIX)))
     conditions.push(eq(transactions.category, f.category))
+  if (f.tagId)
+    conditions.push(
+      sql`exists (select 1 from ${transactionTags} where ${transactionTags.transactionId} = ${transactions.id} and ${transactionTags.tagId} = ${f.tagId})`,
+    )
   return and(...conditions)!
 }
 
@@ -612,7 +659,7 @@ export async function listTransactions(db: Conn, member: MemberRow, f: Transacti
     })
     .from(transactions)
     .innerJoin(accounts, eq(accounts.id, transactions.accountId))
-    .where(filterConditions(member, f, monthRange(f.month)))
+    .where(filterConditions(member, f, filterRange(f)))
     .orderBy(desc(transactions.occurredOn), desc(transactions.createdAt), transactions.id)
   return rows.filter((r) => matchesSearch(r.t.description, f.search)).slice(0, 1000)
 }
@@ -733,7 +780,7 @@ export async function totals(db: Conn, member: MemberRow, f: TransactionFilter) 
       })
       .from(transactions)
       .innerJoin(accounts, eq(accounts.id, transactions.accountId))
-      .where(filterConditions(member, f, monthRange(f.month))),
+      .where(filterConditions(member, f, filterRange(f))),
     mixed ? visibleCardIds(db, member) : new Set<string>(),
   ])
   let spent = 0
