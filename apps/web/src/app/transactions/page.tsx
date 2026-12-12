@@ -366,10 +366,10 @@ export default async function TransactionsPage({
             {narrowed ? `Filters · ${narrowed} on` : 'More filters'}
           </summary>
           <div
-            className={`grid gap-2 pt-2 ${people.length > 1 ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}
+            className={`grid grid-cols-[minmax(0,1fr)] gap-2 pt-2 ${people.length > 1 ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}
           >
             {people.length > 1 && (
-              <label className="grid gap-1">
+              <label className="grid min-w-0 gap-1">
                 <span className="text-caption text-ink-muted">Whose</span>
                 <select name="who" defaultValue={holderId ?? ''} className={selectClass}>
                   <option value="">Everyone</option>
@@ -381,7 +381,7 @@ export default async function TransactionsPage({
                 </select>
               </label>
             )}
-            <label className="grid gap-1">
+            <label className="grid min-w-0 gap-1">
               <span className="text-caption text-ink-muted">Account</span>
               <select name="account" defaultValue={accountId ?? ''} className={selectClass}>
                 <option value="">All accounts</option>
@@ -392,7 +392,7 @@ export default async function TransactionsPage({
                 ))}
               </select>
             </label>
-            <label className="grid gap-1">
+            <label className="grid min-w-0 gap-1">
               <span className="text-caption text-ink-muted">Category</span>
               <select name="category" defaultValue={filter.category ?? ''} className={selectClass}>
                 <option value="">All categories</option>
@@ -406,7 +406,7 @@ export default async function TransactionsPage({
               </select>
             </label>
             {tags.length > 0 && (
-              <label className="grid gap-1">
+              <label className="grid min-w-0 gap-1">
                 <span className="text-caption text-ink-muted">Tag</span>
                 <select name="tag" defaultValue={tag?.id ?? ''} className={selectClass}>
                   <option value="">Any tag</option>

@@ -62,7 +62,7 @@ export function TransactionRow({
           {selected && <Check size={20} strokeWidth={3} />}
         </span>
       )}
-      <div className="grid min-w-0 flex-1">
+      <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)]">
         <span className="flex items-center gap-1 overflow-hidden text-body-strong text-ellipsis whitespace-nowrap">
           <bdi className="truncate">{merchant}</bdi>
           {installment && (
