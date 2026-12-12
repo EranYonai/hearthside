@@ -69,6 +69,13 @@ function rowProps(tx: TxView, names: TagNames) {
   }
 }
 
+/**
+ * The row and bulk sheets. Long words (a merchant, a tag, a category name) wrap instead of
+ * pushing past the sheet's edge on a narrow phone.
+ */
+const sheetClass =
+  'm-auto w-[min(28rem,calc(100%-2rem))] overflow-x-hidden rounded-lg border border-line bg-surface-1 px-3 py-4 text-ink sm:p-4 shadow-sheet [overflow-wrap:anywhere] backdrop:bg-black/40'
+
 export interface CategoryChoice {
   slug: string
   label: string
@@ -199,11 +206,7 @@ export function ActivityList({
           ),
         )}
       </TransactionList>
-      <dialog
-        ref={dialog}
-        aria-labelledby="bulk-tag-title"
-        className="m-auto w-[min(28rem,calc(100%-2rem))] rounded-lg border border-line bg-surface-1 p-4 text-ink shadow-sheet backdrop:bg-black/40"
-      >
+      <dialog ref={dialog} aria-labelledby="bulk-tag-title" className={sheetClass}>
         <h2 id="bulk-tag-title" className="mb-3 font-display text-heading">
           Tag {chosen.length} {chosen.length === 1 ? 'transaction' : 'transactions'}
         </h2>
@@ -394,15 +397,11 @@ function EditableRow({
       selectLabel={`${tx.description}, ${tx.label}${tagText(tx, names) ? `, ${tagText(tx, names)}` : ''}. Change category or tags`}
     >
       {note && <Notice tone="positive">{note}</Notice>}
-      <dialog
-        ref={dialog}
-        aria-labelledby={`cat-${tx.id}`}
-        className="m-auto w-[min(28rem,calc(100%-2rem))] rounded-lg border border-line bg-surface-1 p-4 text-ink shadow-sheet backdrop:bg-black/40"
-      >
+      <dialog ref={dialog} aria-labelledby={`cat-${tx.id}`} className={sheetClass}>
         <h2 id={`cat-${tx.id}`} className="mb-3 font-display text-heading">
           Category for <bdi>{tx.description}</bdi>
         </h2>
-        <ul className="grid grid-cols-2 gap-2">
+        <ul className="grid grid-cols-1 gap-2 min-[22rem]:grid-cols-2">
           {options.map((c) => (
             <li key={c.slug}>
               <button
@@ -410,14 +409,14 @@ function EditableRow({
                 disabled={pending}
                 aria-pressed={tx.category === c.slug}
                 onClick={() => choose(c.slug)}
-                className="flex min-h-11 w-full items-center gap-2 rounded-md border border-line px-2 text-start aria-pressed:border-brand aria-pressed:bg-brand-soft"
+                className="flex min-h-11 w-full items-center gap-1.5 rounded-md border border-line px-1.5 text-start aria-pressed:border-brand aria-pressed:bg-brand-soft"
               >
                 <CategoryIcon
                   category={c.icon}
                   active={tx.category === c.slug}
-                  className="size-7"
+                  className="size-7 flex-none"
                 />
-                {c.label}
+                <span className="min-w-0 hyphens-auto">{c.label}</span>
               </button>
             </li>
           ))}
@@ -504,7 +503,7 @@ export function AutoFilterForm({ children }: { children: ReactNode }) {
   useEffect(() => () => clearTimeout(timer.current), [])
   return (
     <form
-      className="grid gap-2"
+      className="grid grid-cols-[minmax(0,1fr)] gap-2"
       action="/transactions"
       role="search"
       onSubmit={(e) => {

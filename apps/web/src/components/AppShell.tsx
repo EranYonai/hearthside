@@ -76,7 +76,7 @@ export async function AppShell({
       </footer>
       <nav
         aria-label="Main"
-        className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-surface-1/90 ps-[env(safe-area-inset-left)] pe-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] backdrop-blur-md"
+        className="fixed inset-x-0 bottom-0 z-20 transform-gpu border-t border-line bg-surface-1/90 ps-[env(safe-area-inset-left)] pe-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] backdrop-blur-md"
       >
         <ul className="mx-auto grid max-w-3xl grid-cols-5 items-center">
           {LEFT.map((t) => (
