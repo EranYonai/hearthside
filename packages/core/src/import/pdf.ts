@@ -201,6 +201,20 @@ export function wordsToRows(pages: readonly (readonly Word[])[]): string[][] {
   const rows: string[][] = []
   let table: Table | undefined
   let headerEmitted = false
+  /** Rows that are table headers, and the labels of the last one kept. */
+  const headers: number[] = []
+  let lastLabels = ''
+  /** A new header is dropped once complete if it repeats the last one (a page break). */
+  const settleHeader = () => {
+    if (!table || table.headerRow === undefined) return
+    const labels = JSON.stringify(rows[table.headerRow])
+    if (labels === lastLabels && table.headerRow === rows.length - 1) rows.pop()
+    else {
+      headers.push(table.headerRow)
+      lastLabels = labels
+    }
+    table.headerRow = undefined
+  }
   /** Index of the first row each charge date covers, from the total line below it. */
   const charges: { upTo: number; date: string }[] = []
   let lastRowY: number | undefined
@@ -209,6 +223,7 @@ export function wordsToRows(pages: readonly (readonly Word[])[]): string[][] {
     for (const line of toLines(words)) {
       const size = sizeOf(line)
       if (isHeader(line)) {
+        settleHeader()
         const rtl = isRtl(line)
         table = {
           cols: columnsFor(line, rtl),
@@ -219,25 +234,17 @@ export function wordsToRows(pages: readonly (readonly Word[])[]): string[][] {
           headerY: rtl ? line[0]!.y : undefined,
         }
         tableFields(table)
-        if (!headerEmitted) {
-          table.headerRow = rows.length
-          rows.push(table.cols.map((c) => c.label))
-        }
+        // Each table keeps its own header row: a statement can hold tables with different
+        // columns (purchases abroad, then local ones).
+        table.headerRow = rows.length
+        rows.push(table.cols.map((c) => c.label))
         headerEmitted = true
         lastRowY = undefined
         continue
       }
-      const text = joinWords(line, isRtl(line))
-      const charge = CHARGE_DATE_RE.exec(text)
-      if (charge) charges.push({ upTo: rows.length, date: charge[1]! })
-      if (!table) {
-        // Keep the title block as plain text rows; it names the account.
-        if (!headerEmitted) rows.push([text])
-        continue
-      }
       // More lines of a right-to-left header: "סכום החיוב" over "ב- ₪".
       if (
-        table.headerY !== undefined &&
+        table?.headerY !== undefined &&
         table.headerY - line[0]!.y <= size * 1.6 &&
         !line.some((w) => /\d/.test(w.text))
       ) {
@@ -252,6 +259,15 @@ export function wordsToRows(pages: readonly (readonly Word[])[]): string[][] {
         table.headerY = line[0]!.y
         tableFields(table)
         if (table.headerRow !== undefined) rows[table.headerRow] = table.cols.map((c) => c.label)
+        continue
+      }
+      settleHeader()
+      const text = joinWords(line, isRtl(line))
+      const charge = CHARGE_DATE_RE.exec(text)
+      if (charge) charges.push({ upTo: rows.length, date: charge[1]! })
+      if (!table) {
+        // Keep the title block as plain text rows; it names the account.
+        if (!headerEmitted) rows.push([text])
         continue
       }
       table.headerY = undefined
@@ -286,25 +302,31 @@ export function wordsToRows(pages: readonly (readonly Word[])[]): string[][] {
       }
     }
   }
-  addChargeDates(rows, charges)
+  settleHeader()
+  addChargeDates(rows, headers, charges)
   return rows
 }
 
 /** Give every row the charge date of the total line that follows it (or the last one). */
-function addChargeDates(rows: string[][], charges: readonly { upTo: number; date: string }[]) {
+function addChargeDates(
+  rows: string[][],
+  headers: readonly number[],
+  charges: readonly { upTo: number; date: string }[],
+) {
   if (charges.length === 0) return
-  const headerIndex = rows.findIndex((r) => r.length > 1)
-  if (headerIndex < 0) return
-  const header = rows[headerIndex]!
-  if (mapColumns(header).postedDate !== undefined) return
-  const width = header.length
-  header.push(CHARGE_LABEL)
-  for (let i = headerIndex + 1; i < rows.length; i++) {
-    const row = rows[i]!
-    const date = (charges.find((c) => c.upTo > i) ?? charges.at(-1)!).date
-    while (row.length < width) row.push('')
-    row.push(date)
-  }
+  headers.forEach((h, n) => {
+    const header = rows[h]!
+    if (mapColumns(header).postedDate !== undefined) return
+    const width = header.length
+    header.push(CHARGE_LABEL)
+    const end = headers[n + 1] ?? rows.length
+    for (let i = h + 1; i < end; i++) {
+      const row = rows[i]!
+      const date = (charges.find((c) => c.upTo > i) ?? charges.at(-1)!).date
+      while (row.length < width) row.push('')
+      row.push(date)
+    }
+  })
 }
 
 export async function readPdf(bytes: Uint8Array, name = 'PDF'): Promise<Sheet[]> {
