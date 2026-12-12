@@ -8,12 +8,20 @@
 @layer base {
   html {
     background: var(--color-surface-0);
+    overflow-x: clip;
+    /*
+     * Like a native app: no rubber-band bounce past the top or bottom, which on iOS drags the
+     * fixed tab bar along with the page.
+     */
+    overscroll-behavior: none;
   }
   body {
     @apply bg-surface-0 font-body text-body text-ink antialiased;
     min-height: 100dvh;
     /* Nothing should be wider than the screen; if something is, don't let the page zoom out. */
     overflow-x: clip;
+    /* A long word (a merchant, a tag) wraps rather than running past the edge. */
+    overflow-wrap: break-word;
     padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
       env(safe-area-inset-left);
   }

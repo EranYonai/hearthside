@@ -246,7 +246,7 @@ export default async function TransactionsPage({
     <AppShell household={household.name} current="/transactions">
       {ranged ? (
         <div className="grid justify-items-center gap-1 text-center">
-          <h1 className="font-display text-title">
+          <h1 className="max-w-full font-display text-title [overflow-wrap:anywhere]">
             <bdi>{label}</bdi>
           </h1>
           <Link

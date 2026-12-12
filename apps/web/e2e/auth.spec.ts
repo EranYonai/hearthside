@@ -841,6 +841,11 @@ test('no page is wider than a phone screen', async ({ browser }) => {
   await owner.getByRole('dialog').getByRole('textbox', { name: 'New tag' }).fill(longTag)
   await owner.getByRole('dialog').getByRole('button', { name: 'Add' }).click()
   await expect(owner.getByText(`#${longTag} · `)).toBeVisible()
+  await owner.keyboard.press('Escape')
+  await owner.getByText('More filters').click()
+  await owner.getByRole('combobox', { name: 'Tag' }).selectOption({ label: `#${longTag}` })
+  await expect(owner.getByRole('heading', { name: `#${longTag}` })).toBeVisible()
+  paths.push(new URL(owner.url()).pathname + new URL(owner.url()).search)
   for (const width of [320, 375, 390, 430]) {
     const context = await browser.newContext({
       viewport: { width, height: 740 },
