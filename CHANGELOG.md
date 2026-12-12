@@ -62,6 +62,9 @@ moves the Unreleased notes under the new version.
 
 ### Fixed
 
+- On a phone, a transaction's category sheet keeps every name inside its button (one column on
+  very narrow screens), and a long tag no longer makes Activity wider than the screen. The From/To
+  date fields fit side by side on iPhone.
 - Dragging a finger across a chart shows each day's numbers again on phones, and the Trends
   page drops its "Show as a table" list.
 - The bottom tab bar fits phone screens from 320px wide: five tabs with short labels

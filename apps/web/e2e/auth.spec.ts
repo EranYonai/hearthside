@@ -834,6 +834,13 @@ test('no page is wider than a phone screen', async ({ browser }) => {
     '/import',
     '/settings',
   ]
+  // A long tag on a row: its caption and the Tag filter must still fit.
+  const longTag = 'A-very-long-tag-name-without-spaces-26'
+  await owner.goto('/transactions?month=2026-10')
+  await owner.getByTestId('transactions').getByRole('button').first().click()
+  await owner.getByRole('dialog').getByRole('textbox', { name: 'New tag' }).fill(longTag)
+  await owner.getByRole('dialog').getByRole('button', { name: 'Add' }).click()
+  await expect(owner.getByText(`#${longTag} · `)).toBeVisible()
   for (const width of [320, 375, 390, 430]) {
     const context = await browser.newContext({
       viewport: { width, height: 740 },
@@ -849,8 +856,34 @@ test('no page is wider than a phone screen', async ({ browser }) => {
       const report = await phone.evaluate(overflowReport)
       expect.soft(report, `${path} at ${width}px`).toEqual({ width, scrollWidth: width, wider: [] })
     }
+    // Activity's filters and a row's category sheet.
+    await phone.goto('/transactions?month=2026-10')
+    await phone.getByText('More filters').click()
+    const filters = await phone.evaluate(overflowReport)
+    expect.soft(filters, `filters at ${width}px`).toEqual({ width, scrollWidth: width, wider: [] })
+    await phone.getByTestId('transactions').getByRole('button').first().dispatchEvent('click')
+    const sheet = phone.getByRole('dialog')
+    await expect(sheet).toBeVisible()
+    const spill = await sheet.evaluate((dialog) => {
+      const edge = dialog.getBoundingClientRect()
+      const out = [...dialog.querySelectorAll('*')]
+        .filter((el) => {
+          const r = el.getBoundingClientRect()
+          return r.width > 1 && (r.right > edge.right + 0.5 || el.scrollWidth > el.clientWidth + 1)
+        })
+        .map((el) => `${el.tagName.toLowerCase()} ${el.textContent?.trim().slice(0, 30)}`)
+      return { scroll: dialog.scrollWidth - dialog.clientWidth, out: out.slice(0, 8) }
+    })
+    expect.soft(spill, `category sheet at ${width}px`).toEqual({ scroll: 0, out: [] })
     await context.close()
   }
+  await owner.goto('/transactions?month=2026-10')
+  await owner.getByTestId('transactions').getByRole('button').first().click()
+  await owner
+    .getByRole('dialog')
+    .getByRole('button', { name: `Remove #${longTag}` })
+    .click()
+  await expect(owner.getByText(`#${longTag} · `)).toHaveCount(0)
 })
 
 /** Runs in the page: the page width, and any element that reaches past the screen's edges. */
