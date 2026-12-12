@@ -105,9 +105,11 @@ export function detectSource(
   let provider: ProviderId | null = null
   if (/transaction-details_export/i.test(fileName) || has('מפתח דיסקונט') || has('מועדון הנחות'))
     provider = 'max'
-  else if (/פירוט חיובים לכרטיס/.test(text) || has('ענף', 'שם בית עסק')) provider = 'cal'
+  else if (/פירוט חיובים לכרטיס/.test(text)) provider = 'cal'
+  // Before the column check: these statements share column names with the next one.
   else if (/אמריקן אקספרס|american express/i.test(text)) provider = 'amex'
   else if (/ישראכרט|isracard/i.test(text)) provider = 'isracard'
+  else if (has('ענף', 'שם בית עסק')) provider = 'cal'
   else if (/current_account_operations|hapoalim|הפועלים/i.test(text)) provider = 'hapoalim'
   else if (/leumi|לאומי/i.test(text)) provider = 'leumi'
   else if (/mizrahi|מזרחי/i.test(text)) provider = 'mizrahi'
