@@ -14,6 +14,9 @@ moves the Unreleased notes under the new version.
   many with Select in Activity. Activity filters by tag (all dates) and by a From/To date range,
   with the usual total and category split. Settings lists each tag with its total, and renames
   or deletes it. Tag names are stored encrypted.
+- Right-to-left (Hebrew) PDF exports now import: columns are read by their right edge, headers
+  can span several lines, wrapped cells join their row, each table in the file keeps its own
+  columns, and each row gets the date from the file's total line.
 - Budgets: a monthly limit per category for the whole household, with progress for each month,
   a pace mark for the current one, starting limits suggested from recent months, a Home card,
   and the budget shown when Activity is filtered to one category.

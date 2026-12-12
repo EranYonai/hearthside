@@ -1,7 +1,7 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { describe, expect, it } from 'vitest'
 import { makePdf, makeXlsx, type PdfText } from './fixtures'
-import { wordsToRows } from './pdf'
+import { wordsToRows, type Word } from './pdf'
 import { detectSource, suggestAccountName, providerLabel } from './detect'
 import { parseStatement } from './statement'
 import { ImportFormatError, readStatementFile } from './table'
@@ -301,6 +301,258 @@ describe('bank statement PDF', () => {
     await expect(
       readStatementFile(new TextEncoder().encode('%PDF-1.4 garbage')),
     ).rejects.toBeInstanceOf(ImportFormatError)
+  })
+})
+
+/** A right-aligned word, the way a right-to-left PDF places it. */
+function rtlWord(text: string, right: number, y: number, size = 8): Word {
+  return { text, x: right - text.length * 4, right, y, size }
+}
+
+/** Column right edges of a right-to-left card statement: charged, fee, rate, original, merchant, date. */
+const RTL_COLS = [180, 220, 250, 330, 470, 520] as const
+
+function rtlRow(y: number, cells: (string | string[])[]): Word[] {
+  return cells.flatMap((cell, i) => {
+    const words = typeof cell === 'string' ? (cell ? [cell] : []) : cell
+    // Words of one cell run right to left from the column's right edge.
+    let right: number = RTL_COLS[i]!
+    return words.map((text) => {
+      const w = rtlWord(text, right, y)
+      right = w.x - 1.5
+      return w
+    })
+  })
+}
+
+describe('right-to-left card statement PDF', () => {
+  const header = [
+    ...rtlRow(600, [
+      ['סכום', 'החיוב'],
+      ['סכום', 'עמלה'],
+      ['שער'],
+      ['סכום', 'מקורי'],
+      ['שם', 'בית', 'העסק'],
+      ['תאריך'],
+    ]),
+    ...rtlRow(592, [['ב-', '₪'], ['נטו'], ['המרה'], [], ['עיר'], []]),
+  ]
+  const page1: Word[] = [
+    rtlWord('1', 540, 830),
+    { text: 'ישראכרט בע"מ', x: 400, right: 460, y: 780, size: 8 },
+    ...['חשבון', 'לחיוב', '1234', 'כרטיס', 'מאסטרקארד', 'פירוט'].map((t, i) =>
+      rtlWord(t, 300 + i * 40, 760),
+    ),
+    ...header,
+    ...rtlRow(580, ['120.50', '1.20', '0.1050', '1,140.00 THB', 'NOODLE HOUSE', '01/11/26']),
+    ...rtlRow(572, ['', '', '', '', 'EXAMPLE CITY', '']),
+    // A detail line that runs across the whole table is not part of any row.
+    ...rtlRow(564, ['שער', 'עמלה', '1.20', '3%', 'הנחה', 'פירוט']),
+    ...rtlRow(550, ['1,005.00', '9.90', '0.1050', 'THB', 'BEACH HOTEL', '03/11/26']),
+    ...rtlRow(542, ['', '', '', '9,480.00', 'EXAMPLE CITY', '']),
+    ...rtlRow(530, ['36.00', '0.35', '3.6000', '10.00 $', 'APP STORE', '04/11/26']),
+    // Page footer, far below the last row.
+    rtlWord('עמוד', 60, 20),
+    rtlWord('1', 70, 20),
+  ]
+  const page2: Word[] = [
+    ...header.map((w) => ({ ...w, y: w.y + 150 })),
+    ...rtlRow(730, ['-50.00', '', '', '', ['קפה', 'לדוגמה', 'זיכוי'], '05/11/26']),
+    { text: 'סה"כ', x: 495, right: 520, y: 700, size: 8 },
+    { text: 'חיוב', x: 470, right: 490, y: 700, size: 8 },
+    { text: 'לתאריך', x: 435, right: 465, y: 700, size: 8 },
+    { text: '02/12/26', x: 390, right: 430, y: 700, size: 8 },
+    rtlWord('1,111.50', 180, 700),
+  ]
+
+  it('reads columns by their right edge, joins multi-line headers and wrapped cells', () => {
+    const rows = wordsToRows([page1, page2])
+    const headerAt = rows.findIndex((r) => r.length > 1)
+    expect(rows.slice(0, headerAt).map((r) => r[0])).toContain(
+      'פירוט מאסטרקארד כרטיס 1234 לחיוב חשבון',
+    )
+    expect(rows.slice(headerAt)).toEqual([
+      [
+        'סכום החיוב ב- ₪',
+        'סכום עמלה נטו',
+        'שער המרה',
+        'סכום מקורי',
+        'שם בית העסק עיר',
+        'תאריך',
+        'תאריך חיוב',
+      ],
+      [
+        '120.50',
+        '1.20',
+        '0.1050',
+        '1,140.00 THB',
+        'NOODLE HOUSE EXAMPLE CITY',
+        '01/11/26',
+        '02/12/26',
+      ],
+      [
+        '1,005.00',
+        '9.90',
+        '0.1050',
+        'THB 9,480.00',
+        'BEACH HOTEL EXAMPLE CITY',
+        '03/11/26',
+        '02/12/26',
+      ],
+      ['36.00', '0.35', '3.6000', '10.00 $', 'APP STORE', '04/11/26', '02/12/26'],
+      ['-50.00', '', '', '', 'קפה לדוגמה זיכוי', '05/11/26', '02/12/26'],
+    ])
+  })
+
+  it('imports as a card statement with charge dates and original currencies', () => {
+    const sheets = [{ name: 'statement.pdf', rows: wordsToRows([page1, page2]) }]
+    const result = parseStatement(sheets, { spendingIsPositive: true })
+    expect(
+      result.transactions.map((t) => [
+        t.occurredOn,
+        t.postedOn,
+        t.description,
+        t.amountMinor,
+        t.original,
+      ]),
+    ).toEqual([
+      [
+        '2026-11-01',
+        '2026-12-02',
+        'NOODLE HOUSE EXAMPLE CITY',
+        -12050,
+        { minor: 114000, currency: 'THB' },
+      ],
+      [
+        '2026-11-03',
+        '2026-12-02',
+        'BEACH HOTEL EXAMPLE CITY',
+        -100500,
+        { minor: 948000, currency: 'THB' },
+      ],
+      ['2026-11-04', '2026-12-02', 'APP STORE', -3600, { minor: 1000, currency: 'USD' }],
+      ['2026-11-05', '2026-12-02', 'קפה לדוגמה זיכוי', 5000, undefined],
+    ])
+    expect(result.transactions.reduce((sum, t) => sum + t.amountMinor, 0)).toBe(-111150)
+    expect(detectSource(sheets, result, 'statement.pdf')).toEqual({
+      provider: 'isracard',
+      kind: 'card',
+      network: 'mastercard',
+      last4: '1234',
+    })
+  })
+
+  it('gives each row the charge date of the total that follows it', () => {
+    const total = (y: number, date: string): Word[] => [
+      { text: 'סה"כ', x: 495, right: 520, y, size: 8 },
+      { text: 'חיוב', x: 470, right: 490, y, size: 8 },
+      { text: 'לתאריך', x: 435, right: 465, y, size: 8 },
+      { text: date, x: 390, right: 430, y, size: 8 },
+    ]
+    const rows = wordsToRows([
+      [
+        ...header,
+        ...rtlRow(580, ['10.00', '', '', '', 'FIRST CARD SHOP', '01/11/26']),
+        ...total(560, '02/12/26'),
+        ...rtlRow(540, ['20.00', '', '', '', 'SECOND CARD SHOP', '03/11/26']),
+        ...total(520, '10/12/26'),
+      ],
+    ])
+    expect(rows.slice(1).map((r) => r.at(-1))).toEqual(['02/12/26', '10/12/26'])
+  })
+
+  it('reads a second table with other columns, such as local purchases after ones abroad', () => {
+    /** Right edges: notes, charged, amount, branch, merchant, card, date. */
+    const LOCAL = [218, 262, 305, 356, 442, 478, 524]
+    const local = (y: number, cells: string[][]): Word[] =>
+      cells.flatMap((words, i) => {
+        let right = LOCAL[i]!
+        return words.map((text) => {
+          const w = rtlWord(text, right, y)
+          right = w.x - 1.5
+          return w
+        })
+      })
+    const total = (y: number, amount: string, right: number): Word[] => [
+      { text: 'סה"כ', x: 495, right: 520, y, size: 8 },
+      { text: 'חיוב', x: 470, right: 490, y, size: 8 },
+      { text: 'לתאריך', x: 435, right: 465, y, size: 8 },
+      { text: '02/12/26', x: 390, right: 430, y, size: 8 },
+      rtlWord(amount, right, y),
+    ]
+    const sheets = [
+      {
+        name: 'statement.pdf',
+        rows: wordsToRows([
+          [
+            { text: 'ישראכרט', x: 450, right: 480, y: 780, size: 8 },
+            ...header,
+            ...rtlRow(580, ['36.00', '', '', '10.00 $', 'APP STORE', '04/11/26']),
+            ...total(560, '36.00', 180),
+            ...local(500, [
+              ['פירוט', 'נוסף'],
+              ['סכום'],
+              ['סכום'],
+              ['ענף'],
+              ['שם', 'בית', 'עסק'],
+              ['כרטיס'],
+              ['תאריך'],
+            ]),
+            ...local(490, [
+              [],
+              ['42.00'],
+              ['42.00'],
+              ['מזון'],
+              ['מכולת', 'השכונה'],
+              ['רגילה'],
+              ['06/11/26'],
+            ]),
+            ...local(480, [
+              ['תשלום', '2', 'מתוך', '3'],
+              ['100.00'],
+              ['300.00'],
+              ['ריהוט'],
+              ['חנות', 'רהיטים'],
+              ['רגילה'],
+              ['07/11/26'],
+            ]),
+            ...local(470, [
+              [],
+              ['-15.00'],
+              ['-15.00'],
+              ['מזון'],
+              ['מכולת', 'השכונה'],
+              ['זיכוי'],
+              ['08/11/26'],
+            ]),
+            ...total(450, '127.00', 262),
+          ],
+        ]),
+      },
+    ]
+    const result = parseStatement(sheets, { spendingIsPositive: true })
+    expect(result.tables).toHaveLength(2)
+    expect(
+      result.transactions.map((t) => [
+        t.occurredOn,
+        t.postedOn,
+        t.description,
+        t.amountMinor,
+        t.installment,
+      ]),
+    ).toEqual([
+      ['2026-11-04', '2026-12-02', 'APP STORE', -3600, undefined],
+      ['2026-11-06', '2026-12-02', 'מכולת השכונה', -4200, undefined],
+      ['2026-11-07', '2026-12-02', 'חנות רהיטים', -10000, { n: 2, total: 3 }],
+      ['2026-11-08', '2026-12-02', 'מכולת השכונה', 1500, undefined],
+    ])
+    expect(result.skipped).toEqual([])
+    expect(detectSource(sheets, result, 'statement.pdf').provider).toBe('isracard')
+  })
+
+  it('does not take a paragraph that mentions a date and an amount for a header', () => {
+    const rows = wordsToRows([[...rtlRow(700, [[], [], [], ['סכום'], ['תאריך', 'עד', 'נא'], []])]])
+    expect(rows).toEqual([['תאריך עד נא סכום']])
   })
 })
 
