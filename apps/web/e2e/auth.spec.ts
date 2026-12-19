@@ -975,6 +975,11 @@ test('a signed-out visitor sees the public page and can ask for an invite', asyn
   // The owner of the first home runs the server and sees the request.
   await owner.goto('/settings')
   await expect(owner.getByTestId('invite-requests')).toContainText('friend@example.com')
+
+  // Email is off in tests, so answering shows the link to copy and says it wasn't emailed.
+  await owner.getByRole('button', { name: 'Send invite' }).click()
+  await expect(owner.getByTestId('request-not-emailed')).toBeVisible()
+  await expect(owner.getByTestId('request-invite-url')).toContainText('/join/')
 })
 
 test('a friend invite starts a separate home', async ({ browser }) => {

@@ -154,10 +154,26 @@ export function RevokeAppInvite({ id }: { id: string }) {
   )
 }
 
-export function RequestControls({ id }: { id: string }) {
-  const [url, setUrl] = useState<string>()
+export function RequestControls({ id, email }: { id: string; email: string }) {
+  const [answer, setAnswer] = useState<{ url: string; emailed: boolean }>()
   const { pending, error, run } = useAction()
-  if (url) return <InviteLink url={url} testId="request-invite-url" />
+  if (answer)
+    return (
+      <div className="grid gap-2">
+        {answer.emailed ? (
+          <div data-testid="request-emailed">
+            <Notice tone="positive">Invite emailed to {email}.</Notice>
+          </div>
+        ) : (
+          <div data-testid="request-not-emailed">
+            <Notice tone="warning">
+              The email didn’t go out (email may not be set up). Copy the link and send it yourself.
+            </Notice>
+          </div>
+        )}
+        <InviteLink url={answer.url} testId="request-invite-url" />
+      </div>
+    )
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Button
@@ -167,12 +183,12 @@ export function RequestControls({ id }: { id: string }) {
         onClick={() =>
           run(async () => {
             const result = await answerRequestAction(id)
-            if (result.ok) setUrl(result.url)
+            if (result.ok) setAnswer({ url: result.url, emailed: result.emailed })
             return result
           })
         }
       >
-        Create invite
+        Send invite
       </Button>
       <Button
         variant="ghost"

@@ -10,4 +10,6 @@ if [ ! -f secrets/encryption_key.txt ]; then
   (umask 077 && openssl rand -base64 32 > secrets/encryption_key.txt)
   echo "Created secrets/encryption_key.txt. Back it up offline: without it the data can't be read." >&2
 fi
+# Email stays off until the server owner puts a password here (docs/self-hosting.md).
+[ -f secrets/smtp_password.txt ] || (umask 077 && : > secrets/smtp_password.txt)
 exec docker compose up -d --build "$@"

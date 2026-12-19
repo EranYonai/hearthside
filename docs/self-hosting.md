@@ -8,6 +8,7 @@ Images build natively on the host, including ARM64 machines.
 mkdir -p secrets
 [ -f secrets/db_password.txt ] || openssl rand -base64 32 > secrets/db_password.txt
 [ -f secrets/encryption_key.txt ] || (umask 077 && openssl rand -base64 32 > secrets/encryption_key.txt)
+[ -f secrets/smtp_password.txt ] || (umask 077 && : > secrets/smtp_password.txt)
 pnpm stack       # or: GIT_SHA=$(git rev-parse --short HEAD) docker compose up -d --build
 ```
 
@@ -85,6 +86,22 @@ their price can be entered by hand. Set `QUOTES_URL=off` in `.env` to turn this 
 The same feed fills in the add holding form (name, currency, price) and each holding's key stats
 and fund facts, which are cached for a day. For those it first picks up a session cookie from
 `QUOTES_COOKIE_URL` (the feed's default if unset). Again, only the ticker is sent.
+
+## Email
+
+The server can email invite links, so answering a "Request an invite" sends the link straight
+to the address that asked. Email is off until you set an SMTP account; while it is off, the
+app shows the link for you to copy instead.
+
+1. Use a mail account that allows SMTP with an app password (for most providers that means
+   turning on two-step sign-in first, then creating an app password).
+2. Put the password in `secrets/smtp_password.txt` (spaces are ignored) and the account's
+   address in `.env` as `SMTP_USER=...`.
+3. `docker compose up -d web` to pick up the change.
+
+`SMTP_HOST` defaults to `smtp.gmail.com` and `SMTP_PORT` to `465` (TLS). Other ports use
+STARTTLS, which is required. `MAIL_FROM` sets the sender line (default `Hearthside <SMTP_USER>`).
+Only the invite email goes out; the address and link are not logged.
 
 ## Backups
 
