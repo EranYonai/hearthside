@@ -3,8 +3,10 @@ import { createDb, initEncryption, migrateDb } from '@hearthside/db'
 import { sql as raw } from 'drizzle-orm'
 import { join } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { setSenderForTests, type Mail } from './mail'
 import {
   REQUESTS_PER_IP_PER_HOUR,
+  answerInviteRequest,
   RateLimited,
   appInviteSummary,
   cleanEmail,
@@ -166,5 +168,56 @@ describe.skipIf(!url)('friend invites (Postgres)', () => {
     })
     await markRequestHandled(db, alex, req!.id)
     expect((await listInviteRequests(db, alex)).map((r) => r.id)).not.toContain(req!.id)
+  })
+
+  it('emails the invite link to whoever asked, and still gives the link when email fails', async () => {
+    const { member: alex } = await firstHome()
+    await requestInvite(db, 'friend@example.com', '10.0.0.1')
+    await requestInvite(db, 'other@example.com', '10.0.0.1')
+    const requests = await listInviteRequests(db, alex)
+    const friend = requests.find((r) => r.email === 'friend@example.com')
+    const other = requests.find((r) => r.email === 'other@example.com')
+    const sent: Mail[] = []
+    setSenderForTests(async (mail) => {
+      sent.push(mail)
+    })
+    try {
+      const answer = await answerInviteRequest(db, alex, friend!.id, 'https://h.example')
+      expect(answer.emailed).toBe(true)
+      expect(answer.url).toMatch(/^https:\/\/h\.example\/join\/[\w-]+$/)
+      expect(sent).toHaveLength(1)
+      expect(sent[0]!.to).toBe('friend@example.com')
+      expect(sent[0]!.text).toContain(answer.url)
+      const token = answer.url.split('/join/')[1]!
+      expect(await findOpenAppInvite(db, token)).toBeDefined()
+      expect((await listInviteRequests(db, alex)).map((r) => r.id)).toEqual([other!.id])
+      await expect(
+        answerInviteRequest(db, alex, friend!.id, 'https://h.example'),
+      ).rejects.toMatchObject({ code: 'not_found' })
+
+      setSenderForTests(async () => {
+        throw new Error('down')
+      })
+      const failed = await answerInviteRequest(db, alex, other!.id, 'https://h.example')
+      expect(failed.emailed).toBe(false)
+      expect(failed.url).toContain('/join/')
+    } finally {
+      setSenderForTests(undefined)
+    }
+  })
+
+  it('answers requests for the server admin only', async () => {
+    const { member: alex } = await firstHome()
+    await requestInvite(db, 'friend@example.com', '10.0.0.1')
+    const [req] = await listInviteRequests(db, alex)
+    const { token } = await createAppInvite(db, alex)
+    const friend = await createHomeFromInvite(db, token, {
+      householdName: 'Other',
+      ownerName: 'Sam',
+      passkey: passkey(),
+    })
+    await expect(
+      answerInviteRequest(db, friend.member, req!.id, 'https://h.example'),
+    ).rejects.toMatchObject({ code: 'not_allowed' })
   })
 })

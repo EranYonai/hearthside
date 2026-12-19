@@ -59,7 +59,14 @@ services:
       QUOTES_URL: ${QUOTES_URL:-}
       # Makes encrypted backups on request for the owner to download (docs/backups.md).
       BACKUP_URL: http://backup:8080
-    secrets: [db_password, encryption_key]
+      # Email for invite links (docs/self-hosting.md). Off while SMTP_USER or the password
+      # file is empty.
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      SMTP_PASSWORD_FILE: /run/secrets/smtp_password
+    secrets: [db_password, encryption_key, smtp_password]
     ports:
       # Loopback only by default. WEB_BIND=0.0.0.0 in .env opens it to the LAN for testing.
       - ${WEB_BIND:-127.0.0.1}:${WEB_PORT:-3300}:3000
@@ -147,6 +154,9 @@ secrets:
     file: ./secrets/db_password.txt
   encryption_key:
     file: ./secrets/encryption_key.txt
+  # Empty unless email is set up. scripts/up.sh creates it.
+  smtp_password:
+    file: ./secrets/smtp_password.txt
 
 volumes:
   db-data:

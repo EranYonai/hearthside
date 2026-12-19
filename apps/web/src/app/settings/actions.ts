@@ -23,17 +23,25 @@ import {
   revokeInvite,
   type Role,
 } from '@/server/repo'
-import { createAppInvite, markRequestHandled, revokeAppInvite } from '@/server/app-invites'
+import {
+  answerInviteRequest,
+  createAppInvite,
+  markRequestHandled,
+  revokeAppInvite,
+} from '@/server/app-invites'
 import { setBackupKey } from '@/server/backups'
 import { requireSession } from '@/server/session'
 import { deleteTag, renameTag } from '@/server/tags'
 
 type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string }
 
-async function run<T extends object>(fn: () => Promise<T>): Promise<Result<T>> {
+async function run<T extends object>(
+  fn: () => Promise<T>,
+  { revalidate = true } = {},
+): Promise<Result<T>> {
   try {
     const value = await fn()
-    revalidatePath('/settings')
+    if (revalidate) revalidatePath('/settings')
     return { ok: true, ...value }
   } catch (err) {
     if (err instanceof AuthError) return { ok: false, error: err.message }
@@ -76,15 +84,17 @@ export async function revokeAppInviteAction(id: string) {
   })
 }
 
-/** Server admin: answer a request from the public page with a friend invite link. */
+/** Server admin: answer a request from the public page with a friend invite, sent by email. */
 export async function answerRequestAction(id: string) {
   const { member } = await requireSession()
-  return run(async () => {
-    const db = requireDb()
-    await markRequestHandled(db, member, id)
-    const { token } = await createAppInvite(db, member)
-    return { url: `${await appOrigin()}/join/${token}` }
-  })
+  return run(
+    async () => {
+      const { url, emailed } = await answerInviteRequest(requireDb(), member, id, await appOrigin())
+      return { url, emailed }
+      // No refresh: the answered request would drop out of the list and take its link with it.
+    },
+    { revalidate: false },
+  )
 }
 
 export async function dismissRequestAction(id: string) {

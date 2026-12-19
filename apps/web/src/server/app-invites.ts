@@ -11,6 +11,7 @@ import {
   type NewHome,
   type Tx,
 } from './repo'
+import { inviteMail, sendMail } from './mail'
 import { randomToken, sha256 } from './tokens'
 
 // Two kinds of invite:
@@ -166,6 +167,30 @@ export async function listInviteRequests(db: Conn, actor: MemberRow) {
 export async function markRequestHandled(db: Conn, actor: MemberRow, id: string) {
   assertServerAdmin(actor)
   await db.update(inviteRequests).set({ handledAt: new Date() }).where(eq(inviteRequests.id, id))
+}
+
+/**
+ * Answers a request with a friend invite and emails the link to the address that asked.
+ * The link is always returned too, so the admin can copy it when email is off or fails.
+ */
+export async function answerInviteRequest(db: Db, actor: MemberRow, id: string, origin: string) {
+  assertServerAdmin(actor)
+  const [request] = await db
+    .select()
+    .from(inviteRequests)
+    .where(and(eq(inviteRequests.id, id), isNull(inviteRequests.handledAt)))
+  if (!request) throw new AuthError('not_found', 'That request was already answered')
+  const { token } = await createAppInvite(db, actor)
+  const url = `${origin}/join/${token}`
+  await markRequestHandled(db, actor, id)
+  const emailed = await sendMail(inviteMail(request.email, url))
+  if (emailed)
+    await audit(db, {
+      householdId: actor.householdId,
+      memberId: actor.id,
+      action: 'invite_request.emailed',
+    })
+  return { url, emailed, email: request.email }
 }
 
 /** How many homes this server holds, for the admin. */

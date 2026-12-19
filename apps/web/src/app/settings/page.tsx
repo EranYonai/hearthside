@@ -265,7 +265,7 @@ export default async function SettingsPage() {
                       Asked {date.format(r.createdAt)}
                     </span>
                   </span>
-                  <RequestControls id={r.id} />
+                  <RequestControls id={r.id} email={r.email} />
                 </li>
               ))}
             </ul>
